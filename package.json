@@ -1,0 +1,33 @@
+{
+  "name": "x-cal",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "db:migrate": "wrangler d1 migrations apply xcal-db --remote",
+    "db:migrate:local": "wrangler d1 migrations apply xcal-db --local",
+    "test:worker": "node scripts/validate-worker.mjs",
+    "test:budget": "node scripts/validate-d1-budget.mjs",
+    "test:queries": "node scripts/validate-sync-queries.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261208.1",
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261208.1",
+    "typescript": "6.0.3",
+    "vitest": "4.1.12",
+    "wrangler": "4.173.1"
+  },
+  "dependencies": {
+    "jose": "6.2.12"
+  },
+  "license": "Apache-2.0"
+}
