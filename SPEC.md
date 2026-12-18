@@ -80,7 +80,7 @@ Authenticated `/admin/status` separates `converged` from `state` (`healthy`, `ca
 
 Health reads only account/job metadata, indexed queue heads and a periodically repaired summary. Queue changes atomically mark the summary dirty; failed or deferred summary updates are retried. Changed totals refresh at most once every five minutes, counting each queue in one pass; unchanged totals refresh hourly. Summary timestamps disclose age, and actual queue heads independently prevent a stale zero count from claiming convergence. An audit is a periodic fallback: silent remote drift can take its audit interval plus repair time to recover. A status request does not contact Google to prove every event anew.
 
-The Worker independently verifies signed Cloudflare Access identities for administrative routes, pins issuer/audience, requires same-origin POSTs and binds OAuth state to the initiating operator. Edge Access policy remains an additional deployment control. Public `/status` exposes only `ok`, `state` and `checkedAt`. Optional [operator alerts](README.md#operator-alerts) use the same policy.
+The Worker verifies XAuth sessions against local issuer and subject permissions, or verifies signed Cloudflare Access identities against a pinned issuer and audience. It requires same-origin POSTs and binds Calendar OAuth state to the initiating operator. Edge Access policy remains an additional deployment control. Public `/status` exposes only `ok`, `state` and `checkedAt`. Optional [operator alerts](README.md#operator-alerts) use the same policy.
 
 ## Validation
 

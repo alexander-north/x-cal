@@ -1,0 +1,39 @@
+name: Approve release
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  candidate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require passing push checks for this revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          for i in {1..50}; do
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/verify.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA")
+            state=$(jq -r '.workflow_runs[0].conclusion' <<< "$runs")
+            case "$state" in
+              success) exit 0 ;;
+              null) sleep 10 ;;
+              *) exit 1 ;;
+            esac
+          done
+          exit 1
+  approve:
+    needs: candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    environment:
+      name: production
+
+    steps:
+      - name: Authorize this commit for private deployment
+        run: echo "Approved revision $GITHUB_SHA for the operator to release."

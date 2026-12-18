@@ -10,6 +10,7 @@ describe('admin UI rendering', () => {
       sync_token: null, added_at: 0,
     }));
     const html = renderAdminPage(accounts, [], { accounts: 2, events: 0, copies: 0 }, []);
+    expect(html).not.toContain('aria-controls="identities"');
     expect(html).toContain('action="/accounts/cal-1/privacy/off"');
     expect(html).toContain('action="/accounts/cal-0/privacy/on"');
     expect(html).toContain('<span class="privacy-on">On</span>');
@@ -22,11 +23,19 @@ describe('admin UI rendering', () => {
     expect(html).toContain('Original events stay unchanged.');
   });
 
-  it('offers calendar consent without managing login permissions', () => {
-    const html = renderAdminPage([], [], { accounts: 0, events: 0, copies: 0 }, []);
+  it('separates calendar consent from a local request for operator review', () => {
+    const html = renderAdminPage([], [], { accounts: 0, events: 0, copies: 0 }, [], [], undefined,
+      'x-auth', { provider: 'x-auth', label: 'Example Accounts', loginUrl: 'https://auth.example.test/login', role: 'owner' });
     expect(html).toContain('href="/auth/start"');
-    expect(html).toContain('href="/auth/start?privacy=on"');
-    expect(html).not.toContain('aria-controls="identities"');
+    expect(html).toContain('aria-controls="identities"');
+    const dialog = html.split('<dialog id="identities"')[1].split('</dialog>')[0];
+    expect(dialog).toContain('method="dialog"');
+    expect(dialog).not.toContain('action=');
+    expect(dialog).toContain('href="https://auth.example.test/login"');
+    expect(dialog).toContain('value="restricted" disabled');
+    expect(dialog).toContain('Edit access');
+    expect(dialog).toContain('Remove sign-in access');
+    expect(dialog).toContain('Only the operator can apply it.');
   });
 
   it('escapes dynamic text inside the remove confirmation handler', () => {
@@ -51,7 +60,8 @@ describe('admin UI rendering', () => {
           events_tracked: 7,
           busy_blocks: 3,
         },
-      ]
+      ], [], undefined,
+      'x-auth', { provider: 'x-auth', label: 'Example Accounts', loginUrl: 'https://auth.example.test/login', role: 'owner' }
     );
 
     expect(html).toContain(
@@ -74,7 +84,7 @@ describe('admin UI rendering', () => {
     expect(html).toContain('id="sync-log-body"');
     expect(html).toContain('<div class="accounts-footer">');
     expect(html).toContain('aria-label="Manage calendar for o&#39;hara@example.com"');
-    expect(html).not.toContain("o'hara@example.com");
+    expect(html).toContain('<option>o&#39;hara@example.com</option>');
     expect(html).not.toContain('action="/sync/trigger"');
     expect(html).not.toContain('action="/sync/full-reset"');
     expect(html).not.toContain('action="/sync/purge"');

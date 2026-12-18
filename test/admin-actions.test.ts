@@ -1,7 +1,7 @@
 import { runInNewContext } from 'node:vm';
 import { expect, it, vi } from 'vitest';
 import { renderAdminPage } from '../src/ui/admin';
-import { displayScript } from '../src/ui/dashboard-scripts';
+import { actionScript, displayScript } from '../src/ui/dashboard-scripts';
 
 // Execute the shipped script, using a small DOM fixture. Browser confirmation
 // semantics set defaultPrevented when an inline onsubmit handler returns false.
@@ -36,13 +36,19 @@ class Element {
   }
 }
 class Button extends Element {}
+const entities: Record<string, string> = {
+  '&quot;': '"', '&#39;': "'", '&amp;': '&', '&lt;': '<', '&gt;': '>',
+};
 const decode = (s: string) =>
-  s
-    .replaceAll('&quot;', '"')
-    .replaceAll('&#39;', "'")
-    .replaceAll('&amp;', '&')
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>');
+  s.replace(/&(?:quot|#39|amp|lt|gt);/g, entity => entities[entity]);
+
+// Only execute the two imported script constants, never markup from the page.
+function scriptBody(script: string) {
+  const source = script.trim();
+  expect(source.startsWith('<script>') && source.endsWith('</script>')).toBe(true);
+  return source.slice('<script>'.length, -'</script>'.length);
+}
+
 function fixture(accepted: boolean) {
   const html = renderAdminPage(
     [
@@ -105,10 +111,8 @@ function fixture(accepted: boolean) {
     localStorage: { getItem: () => null, setItem() {} },
     confirm: () => accepted,
   };
-  runInNewContext(
-    [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)![1],
-    sandbox
-  );
+  expect(html).toContain(actionScript);
+  runInNewContext(scriptBody(actionScript), sandbox);
   return {
     forms,
     fetch,
@@ -194,7 +198,9 @@ it('checks status only while idle, updates progress and reloads on completion', 
     body,
     activeElement: body,
     getElementById: (id: string) =>
-      id === 'progress-check'
+      id === 'identities'
+        ? null
+        : id === 'progress-check'
           ? indicator
           : new Element(),
     querySelector: (q: string) => (q === '[data-refresh]' ? summary : null),
@@ -216,7 +222,7 @@ it('checks status only while idle, updates progress and reloads on completion', 
   const fetch = vi.fn(async () => Response.json(status));
   const reload = vi.fn();
   let tick!: () => Promise<void>;
-  runInNewContext(displayScript.replace(/<\/?script>/g, ''), {
+  runInNewContext(scriptBody(displayScript), {
     document,
     fetch,
     AbortSignal,

@@ -16,7 +16,7 @@ Xcal skips free events, declined invitations and working locations. It tracks it
 
 ## Self-hosting
 
-You need Node.js 24 or newer, a Cloudflare account with a domain, Workers, D1 and Access, and a Google Cloud project. Use a fresh database and calendars you control. Start with disposable accounts so you can check both directions before connecting real data.
+You need Node.js 24 or newer, a Cloudflare account with a domain, Workers and D1, an XAuth issuer or Cloudflare Access, and a Google Cloud project. Use a fresh database and calendars you control. Start with disposable accounts so you can check both directions before connecting real data.
 
 ### 1. Prepare the project
 
@@ -32,6 +32,31 @@ npx wrangler d1 create xcal-db
 Copy [wrangler.example.toml](wrangler.example.toml) to `wrangler.toml`. Replace the example hostname with your own and paste the new D1 database ID into `database_id`. Use the same HTTPS hostname throughout. Keep the local configuration out of Git.
 
 ### 2. Restrict dashboard access
+
+Choose one provider. The [XAuth client](vendor/x-auth-client/README.md) is bundled from a pinned public revision. Cloudflare Access remains available for installations without XAuth.
+
+#### XAuth
+
+Register a confidential client on your own [XAuth](https://github.com/alexander-north/x-auth) server with scopes `openid profile email`, client secret basic authentication and the exact HTTPS callback `https://calendar.example.com/api/xauth/callback`. Keep Google's Calendar consent callback separate. In your private Wrangler config, enable the XAuth variables from the example, enter your exact issuer and origin, and remove the Access example values. The optional secondary origin needs its own registered callback and a separate browser session.
+
+After the first deployment in step 3, store the issued credentials and an independent random 32-byte base64url session key as Worker secrets.
+
+```sh
+npx wrangler secret put X_AUTH_CLIENT_ID
+npx wrangler secret put X_AUTH_CLIENT_SECRET
+npx wrangler secret put X_AUTH_SESSION_SECRET
+```
+
+The application denies dashboard access until an operator enrolls a verified issuer and subject pair. Confirm the subject directly with your issuer. Never infer it from email, Calendar consent or a request copied from the dashboard. After migrations, use a private D1 console or a parameterized operator tool to create the first owner. Replace the example literals safely.
+
+```sql
+INSERT INTO login_identities (issuer, subject, user_id, role, account_id)
+VALUES ('https://auth.example.com/api/auth', 'verified-subject', 'primary', 'owner', NULL);
+```
+
+Owners can manage every calendar. For read-only status on one active calendar, use `restricted` and its account ID. Revoke access by deleting the specific issuer and subject mapping. Permissions are checked on each request. Changing a role requires a new mapping and fresh login. The display label is cosmetic. Use the exact configured HTTPS issuer to preserve session and permission checks.
+
+#### Cloudflare Access
 
 Create a dedicated Cloudflare Access self-hosted application for `calendar.example.com/admin` and its subpaths, using your chosen hostname. Allow only your own identity. **Anyone admitted by this application has full control of all connected calendars in Xcal.** Avoid shared application audiences and broad allow policies.
 
@@ -84,6 +109,10 @@ The operator controls the database, credentials and logs. Google access and refr
 
 For bug reports, use synthetic examples. Never attach OAuth files, real event details, account identifiers, live configuration or unsanitized screenshots.
 
+## Production updates
+
+See [private releases](RELEASE.md) for protected public checks, operator approval, encrypted local configuration and Worker rollback.
+
 ## Development
 
 The automated checks run with generated identities and synthetic calendars. They do not verify your live Google consent configuration, Access policy or production quotas.
@@ -96,7 +125,7 @@ The automated checks run with generated identities and synthetic calendars. They
 | `npm run test:queries` | Query plans and backlog costs |
 | `npm run test:budget` | Seven simulated days of D1 usage |
 
-For a local Worker, copy the example config, supply local-only bindings in `.dev.vars`, run `npm run db:migrate:local`, then `npm run dev`. The dashboard still requires a valid Access identity. The Worker integration test exercises authenticated flows without a live identity provider.
+For a local Worker, copy the example config, supply local-only bindings in `.dev.vars`, run `npm run db:migrate:local`, then `npm run dev`. The dashboard still requires a valid identity from the configured provider. The Worker integration test exercises authenticated flows without a live identity provider.
 
 ## License
 

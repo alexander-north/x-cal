@@ -604,3 +604,19 @@ it('provides a verified session for sibling routes even when Access only covers 
   expect(next.status).toBe(302);
   expect(mocks.syncAccountById).toHaveBeenCalledWith(env, 'acct-1');
 });
+
+it('keeps unexpected maintenance errors out of the browser', async () => {
+  const { env } = createEnv();
+  mocks.removeAccountSafely.mockRejectedValueOnce(new Error('private detail'));
+  const response = await worker.fetch(
+    new Request('https://xcal.test/accounts/acct-1/delete', {
+      method: 'POST',
+      headers: { 'X-Requested-With': 'fetch' },
+    }),
+    env as any
+  );
+  expect(response.status).toBe(500);
+  const body = await response.text();
+  expect(body).toContain('Removal failed');
+  expect(body).not.toContain('private detail');
+});

@@ -48,6 +48,7 @@ button,a,summary,label { -webkit-tap-highlight-color:transparent }
 .btn-primary { color:#fff; background:#2858dc; border-color:#2858dc; padding:10px 17px; font-size:14px }
 .btn-primary:hover { background:#1945bc; color:#fff }
 .btn-danger,.danger,.error { color:var(--danger) }
+.icon-only { width:38px; padding:0 }
 main { padding:36px 0 60px }
 .title { justify-content:space-between; margin-bottom:22px }
 .accounts-footer { display:flex; gap:10px; flex-wrap:wrap }
@@ -140,6 +141,15 @@ dialog::backdrop { background:#04132e75 }
 .modal { background:var(--panel); border:1px solid var(--line); width:min(100%,440px); max-height:90vh; overflow:auto;
   overflow-wrap:anywhere; padding:26px; border-radius:17px; box-shadow:0 16px 52px #00102b33 }
 .modal p { margin-top:10px; color:var(--muted) }
+#identities { color:var(--ink); width:min(94%,490px) }
+#identities::backdrop { background:#04132e75 }
+#identities .row { justify-content:space-between }
+#identities label { display:block; font-size:13px; font-weight:600; margin-top:15px }
+#identities input,#identities select,#identities textarea { display:block; width:100%; border:1px solid var(--line);
+  border-radius:8px; padding:9px; background:var(--soft); color:inherit; font:400 14px/1.4 "Segoe UI",system-ui,sans-serif; margin-top:5px }
+#identities textarea { margin-top:12px; font-size:13px }
+#identities a { color:var(--brand); text-decoration:underline }
+#identities .modal-actions { align-items:center; font-size:13px }
 .modal-actions { margin-top:22px; display:flex; justify-content:flex-end; gap:10px; flex-wrap:wrap }
 .modal-error h3 { color:var(--danger) }
 .modal-open { overflow:hidden }
@@ -202,6 +212,8 @@ dialog::backdrop { background:#04132e75 }
   .calendars td:nth-child(5),.calendars td:nth-child(6) { grid-column:1/-1 }
   .actions .sync,.actions .more { width:100% }
   .actions > * { flex:1 }
+  #identities { padding:18px }
+  #identities select,#identities input { font-size:16px }
   .identity { flex-wrap:wrap }
   .identity form { gap:8px }
   .sync-state strong { font-size:16px }

@@ -1,0 +1,11 @@
+{
+  "name": "@x-auth/client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "oauth4webapi": "3.8.9"
+  },
+  "license": "Apache-2.0"
+}
