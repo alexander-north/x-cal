@@ -8,6 +8,14 @@ export interface Env {
   GOOGLE_LIMITED_SCOPES?: string;
   ACCESS_ISSUER?: string;
   ACCESS_AUDIENCE?: string;
+  X_AUTH_ISSUER?: string;
+  X_AUTH_DISPLAY_NAME?: string;
+  X_AUTH_ENABLED?: string;
+  X_AUTH_ORIGIN?: string;
+  X_AUTH_SECONDARY_ORIGIN?: string;
+  X_AUTH_CLIENT_ID?: string;
+  X_AUTH_CLIENT_SECRET?: string;
+  X_AUTH_SESSION_SECRET?: string;
 }
 
 export interface AccountRow {

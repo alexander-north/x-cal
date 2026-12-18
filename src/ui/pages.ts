@@ -239,7 +239,7 @@ export function renderLegalPage(
 </html>`;
 }
 
-export function renderPrivacyPage(origin: string): string {
+export function renderPrivacyPage(origin: string, xAuth?: string): string {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -356,7 +356,11 @@ export function renderPrivacyPage(origin: string): string {
       <ul>
         <li>OAuth access tokens and refresh tokens are encrypted at rest in Cloudflare D1 using the deployment's encryption key.</li>
         <li>xcal stores only the Google Calendar data needed to track source events, manage copied busy blocks, and keep connected calendars in sync.</li>
-        <li>The dashboard is protected by Cloudflare Access over HTTPS.</li>
+        <li>${
+          xAuth
+            ? `xcal uses HTTPS and ${escapeHtml(xAuth)} for sign-in. xcal stores the identity issuer, subject and assigned permissions separately from Calendar connections.`
+            : 'The production deployment uses HTTPS, and the admin interface is protected by Cloudflare Access.'
+        }</li>
         <li>xcal-created busy blocks are tagged with private extended properties so they can be managed without exposing those properties publicly on the calendar.</li>
       </ul>
 

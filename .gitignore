@@ -36,3 +36,5 @@ logs/
 *.tar*
 *.dump.*
 *.pfx
+*.clixml
+*.xml

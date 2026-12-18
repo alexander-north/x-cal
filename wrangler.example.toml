@@ -6,6 +6,14 @@ preview_urls = false
 routes = [{ pattern = "calendar.example.com", custom_domain = true }]
 
 [vars]
+# Choose one sign-in provider. See README.md for enrollment and secret bindings.
+# X_AUTH_ENABLED = "true"
+# X_AUTH_ISSUER = "https://auth.example.com/api/auth"
+# X_AUTH_DISPLAY_NAME = "Example Accounts"
+# X_AUTH_ORIGIN = "https://calendar.example.com"
+# X_AUTH_SECONDARY_ORIGIN = "https://alternate.example.com"
+
+# Cloudflare Access is the default when XAuth is unconfigured.
 ACCESS_ISSUER = "https://your-team.cloudflareaccess.com"
 ACCESS_AUDIENCE = "replace-with-your-access-application-audience"
 # Optional. Set after the public notification endpoint is reachable.

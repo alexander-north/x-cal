@@ -318,7 +318,7 @@ it('preserves the actual historical interval across a late reschedule and both p
   }
 });
 
-it('distinguishes passing scheduler health from a verification mismatch', async () => {
+it('distinguishes passing scheduler health from a verification mismatch and keeps preview read-only', async () => {
   const report = {
     originals: 1,
     expected: 2,
@@ -335,20 +335,24 @@ it('distinguishes passing scheduler health from a verification mismatch', async 
     error: null,
     report,
   };
-  const owner = renderAdminPage(
-    accounts(),
-    [],
-    { accounts: 3, events: 1, copies: 1 },
-    [],
-    [],
-    { state: 'healthy', converged: true, issues: [], repairsRemaining: 0 },
-    { email: 'owner@example.invalid' },
-    result
-  );
+  const page = (mode: 'access' | 'preview') =>
+    renderAdminPage(
+      accounts(),
+      [],
+      { accounts: 3, events: 1, copies: 1 },
+      [],
+      [],
+      { state: 'healthy', converged: true, issues: [], repairsRemaining: 0 },
+      mode,
+      mode === 'access' ? { provider: 'access', email: 'owner@example.invalid' } : undefined,
+      result
+    );
+  const owner = page('access');
   expect(owner).toContain('Cloudflare Access');
   expect(owner).toContain('Review the last verification');
   expect(owner).toContain('Last check · 1 discrepancy');
   expect(owner).toContain('action="/admin/repair"');
+  expect(page('preview')).not.toMatch(/action="\/admin\/(repair|verify)"/);
 });
 
 it('clears expired verification checkpoints without reporting partial success', async () => {

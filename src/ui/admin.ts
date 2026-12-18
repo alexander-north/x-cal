@@ -11,7 +11,9 @@ import type {
 import type { Verification } from '../sync/verify';
 import { dashboardStyles } from './dashboard-styles';
 
-export type DashboardIdentity = { email?: string };
+export type DashboardIdentity =
+  | { provider: 'access'; email?: string }
+  | { provider: 'x-auth'; label: string; loginUrl: string; email?: string; role: 'owner' | 'restricted' };
 
 const paths = {
   calendar:
@@ -20,7 +22,10 @@ const paths = {
   sync: 'M20 11a8 8 0 0 0-14-4L3 10m0-6v6h6m-5 3a8 8 0 0 0 14 4l3-3m0 6v-6h-6',
   add: 'M12 4v16M4 12h16',
   logout: 'M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h5m6-14 5 5-5 5M9 12h12',
+  switch: 'M4 8h16l-4-4m4 12H4l4 4',
   down: 'M6 9l6 6 6-6',
+  person:
+    'M12 3a4 4 0 1 0 0 8 4 4 0 1 0 0-8M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2',
   light:
     'M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',
   dark: 'M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z',
@@ -38,13 +43,24 @@ function icon(name: keyof typeof paths, size = 16): string {
 }
 
 function identityBar(identity: DashboardIdentity): string {
+  const access = identity.provider === 'access';
+  const source = access
+    ? 'Cloudflare Access'
+    : `${escapeHtml(identity.label)} · Primary x-cal user · ${identity.role === 'owner' ? 'Owner' : 'Restricted'}`;
   return `<div class="identity" aria-label="Signed-in identity">
     <div><strong><bdi>${escapeHtml(identity.email || 'Email unavailable')}</bdi></strong>
-    <small>Cloudflare Access</small></div>
-    <form method="post" action="/auth/access-logout"
+    <small>${source}</small></div>
+    ${
+      access
+        ? `<form method="post" action="/auth/access-logout"
       onsubmit="return confirm('Sign out of Cloudflare Access across all your Access applications? Calendar sync will continue.')">
       <button class="btn" title="Sign out of all Cloudflare Access applications">${icon('logout')} Sign out</button>
-    </form>
+    </form>`
+        : `<form method="post" action="/api/xauth/logout">
+      <button class="btn icon-only" formaction="/api/xauth/logout?switch=1" aria-label="Switch account" title="Switch account">${icon('switch')}</button>
+      <button class="btn" title="Sign out of x-cal on this browser">${icon('logout')} Sign out</button>
+    </form>`
+    }
   </div>`;
 }
 
@@ -99,24 +115,65 @@ export function pageHeader(
 
 function incomingPrivacy(
   account: AccountRow,
-  index: number
+  index: number,
+  preview: boolean
 ): string {
   if (account.custom_rules)
-    return `<a class="btn" href="/admin/rules" aria-label="Edit incoming rules for ${escapeHtml(account.email)}">Custom rules</a>`;
+    return preview
+      ? '<strong>Custom</strong>'
+      : `<a class="btn" href="/admin/rules" aria-label="Edit incoming rules for ${escapeHtml(account.email)}">Custom rules</a>`;
   const on = Boolean(account.privacy_mode);
   const state = on
     ? '<span class="privacy-on">On</span>'
     : '<strong class="privacy-off">Off</strong>';
   const tip = `privacy-tip-${index}`;
   return `<div class="privacy-control">
-    <form method="POST" action="/accounts/${encodeURIComponent(account.id)}/privacy/${on ? 'off' : 'on'}">
+    ${
+      preview
+        ? state
+        : `<form method="POST" action="/accounts/${encodeURIComponent(account.id)}/privacy/${on ? 'off' : 'on'}">
       <button class="privacy" type="submit" aria-pressed="${on}" aria-label="Incoming privacy for ${escapeHtml(account.email)}" aria-describedby="${tip}">
         <span class="track" aria-hidden="true"></span>${state}
       </button>
-    </form>
+    </form>`
+    }
     <button type="button" class="privacy-help" aria-label="How incoming privacy works" aria-describedby="${tip}">${icon('info')}</button>
     <span role="tooltip" id="${tip}">On shows “Busy” for events copied into this calendar. Off shows the event title and source email. Updates include past copies and can take time. Original events stay unchanged.</span>
   </div>`;
+}
+
+function identityDialog(accounts: AccountRow[], identity: Extract<DashboardIdentity, { provider: 'x-auth' }>): string {
+  const active = accounts.filter((a) => !a.mode || a.mode === 'active');
+  return `<dialog id="identities" class="modal" aria-labelledby="identities-title">
+    <div class="row"><h2 id="identities-title">Sign-in identities</h2>
+      <button class="btn icon-only" type="button" aria-label="Close" onclick="this.closest('dialog').close()">${icon('remove')}</button>
+    </div>
+    <p>Request a change to who can sign in through ${escapeHtml(identity.label)}. Connecting a calendar only enables sync.</p>
+    <form method="dialog" autocomplete="off">
+      <label>Requested change<select id="login-change">
+        <option value="add">Add a sign-in identity</option>
+        <option value="edit">Edit access</option>
+        <option value="remove">Remove sign-in access</option>
+      </select></label>
+      <p id="verify-login">For a new login, first <a href="${escapeHtml(identity.loginUrl)}" target="_blank" rel="noopener noreferrer">sign in to ${escapeHtml(identity.label)}</a> with that Google account and confirm the email on your account page.</p>
+      <label>Google email<input type="email" id="login-email" required maxlength="254" placeholder="name@example.com"></label>
+      <label>Access level<select id="login-role" required>
+        <option value="">Select a role</option>
+        <option value="owner">Owner</option>
+        <option value="restricted" ${active.length ? '' : 'disabled'}>Restricted</option>
+      </select></label>
+      <p id="role-help" hidden></p>
+      <label hidden>Assigned calendar<select id="login-calendar" disabled required>
+        <option value="">Select a calendar</option>
+        ${active.map((a) => `<option>${escapeHtml(a.email)}</option>`).join('')}
+      </select></label>
+      <p>Send the copied request to the x-cal operator for verification. Only the operator can apply it.</p>
+      <textarea aria-label="Access request" readonly hidden rows="4"></textarea>
+      <div class="modal-actions"><span role="status"></span>
+        <button type="submit" class="btn btn-primary">Copy request</button>
+      </div>
+    </form>
+  </dialog>`;
 }
 
 function timestamp(value: string | null | undefined): string {
@@ -124,8 +181,25 @@ function timestamp(value: string | null | undefined): string {
   return `<time datetime="${escapeHtml(value)}">${escapeHtml(value)}</time>`;
 }
 
+export function renderRestrictedPage(
+  email: string,
+  lastSuccess: string | null,
+  failed: boolean,
+  identity: DashboardIdentity
+): string {
+  return `${pageHeader(identity)}
+  <div class="title"><div><h1>Calendar sync</h1><p class="notice">Read-only access</p></div></div>
+  <section class="panel summary"><div class="sync-state ${failed ? 'warn' : ''}">
+    <span class="badge">${icon('calendar', 24)}</span>
+    <div style="min-width:0;overflow-wrap:anywhere"><strong>${escapeHtml(email)}</strong>
+    <p>Last successful sync · ${timestamp(lastSuccess)}</p>
+    ${failed ? '<p>The last sync reported a problem.</p>' : ''}</div>
+  </div></section></main>${displayScript}</body></html>`;
+}
+
 function verificationPanel(
-  verification: Verification | null
+  verification: Verification | null,
+  preview: boolean
 ) {
   const pending = !!verification && !verification.completed_at;
   const r = verification?.report;
@@ -142,7 +216,7 @@ function verificationPanel(
       ${verification ? `<small> · ${pending ? 'Started' : 'Finished'} ${timestamp(new Date(verification.completed_at ?? verification.started_at).toISOString())}</small>` : ''}
       <p>${detail}</p></div>
     ${
-      pending
+      preview || pending
         ? ''
         : `<div class="accounts-footer">
       ${
@@ -205,9 +279,12 @@ export function renderAdminPage(
     horizonCoveredUntil?: number | null;
     privacyDeferred?: boolean;
   },
+  mode: 'access' | 'preview' | 'x-auth' = 'access',
   identity?: DashboardIdentity,
   verification: Verification | null = null
 ): string {
+  const owner = identity?.provider === 'x-auth' && identity.role === 'owner' ? identity : null;
+  const preview = mode === 'preview';
   const watching = {
     health: health?.state,
     converged: health?.converged,
@@ -217,6 +294,7 @@ export function renderAdminPage(
     scanning: accounts.some((a) => a.scan_state || a.force_scan),
   };
   const pending =
+    !preview &&
     health &&
     (watching.verifying ||
       !watching.converged ||
@@ -271,12 +349,18 @@ export function renderAdminPage(
     `<div class="metric"><strong>${n.toLocaleString('en-US')}</strong><span>${label}</span></div>`;
   return `${pageHeader(identity)}
     <div class="title">
-      <div><h1>Calendar sync</h1></div>
+      <div><h1>Calendar sync</h1>${preview ? '<p class="notice">Owner · Read-only preview</p><small>Managing calendars requires Cloudflare Access.</small>' : ''}</div>
       <div class="accounts-footer">
-        <button class="btn btn-primary" aria-haspopup="dialog" onclick="document.getElementById('new-calendar').showModal()">${icon('add', 18)} Add calendar</button>
+        ${owner ? `<button class="btn" type="button" id="open-identities" aria-haspopup="dialog" aria-controls="identities">${icon('person')} Sign-in identities</button>` : ''}
+        ${
+          preview
+            ? `<a href="/admin" class="btn btn-primary">${icon('calendar')} Manage calendars</a>`
+            : `<button class="btn btn-primary" aria-haspopup="dialog" onclick="document.getElementById('new-calendar').showModal()">${icon('add', 18)} Add calendar</button>`
+        }
       </div>
     </div>
-    ${calendarDialog()}
+    ${owner ? identityDialog(accounts, owner) : ''}
+    ${preview ? '' : calendarDialog()}
     <section class="panel summary" aria-label="Synchronization health" ${pending ? `data-refresh="${escapeHtml(JSON.stringify(watching))}"` : ''}>
       <div class="sync-state ${healthy || !accounts.length ? '' : 'warn'}">
         <span class="badge">${icon(!accounts.length ? 'calendar' : healthy ? 'check' : catchingUp ? 'sync' : 'info', 24)}</span>
@@ -289,11 +373,11 @@ export function renderAdminPage(
         'Queued'
       )}
     </section>
-    ${accounts.length > 1 ? verificationPanel(verification) : ''}
+    ${accounts.length > 1 ? verificationPanel(verification, preview) : ''}
     <section class="section-heading">
       <div><h2>Connected calendars</h2><small>${stats.events.toLocaleString('en-US')} events · ${stats.copies.toLocaleString('en-US')} busy blocks including history${pending ? '<span id="progress-check" role="status"> · Checking progress every minute</span>' : ''}</small></div>
       <div class="row">
-        ${accounts.length > 1 ? '<a class="btn" href="/admin/rules">Sync rules</a>' : ''}
+        ${!preview && accounts.length > 1 ? '<a class="btn" href="/admin/rules">Sync rules</a>' : ''}
         <button class="btn" type="button" onclick="location.reload()" title="Reload the dashboard without starting a sync">${icon('sync', 15)} Refresh</button>
       </div>
     </section>
@@ -303,7 +387,7 @@ export function renderAdminPage(
         !accounts.length
           ? '<p class="empty">No calendars connected yet.</p>'
           : `<table>
-      <thead><tr><th>Google account</th><th>Events</th><th>Busy blocks</th><th>Incoming privacy</th><th>Sync status</th><th style="text-align:right">Actions</th></tr></thead>
+      <thead><tr><th>Google account</th><th>Events</th><th>Busy blocks</th><th>Incoming privacy</th><th>Sync status</th>${preview ? '' : '<th style="text-align:right">Actions</th>'}</tr></thead>
       <tbody>${accounts
         .map((a, index) => {
           const perAccountStats = accountStatsMap.get(a.id);
@@ -376,21 +460,24 @@ export function renderAdminPage(
           <td><div class="calendar-name"><span class="calendar-icon">${icon('calendar', 20)}</span><bdi>${email}</bdi></div></td>
           <td>${perAccountStats?.events_tracked ?? 0}</td>
           <td>${perAccountStats?.busy_blocks ?? 0}</td>
-          <td>${incomingPrivacy(a, index)}
+          <td>${incomingPrivacy(a, index, preview)}
             ${a.privacy_cursor ? `<small class="progress">${health?.privacyDeferred && !queue?.privacy ? 'Paused for daily budget' : 'Applying settings'} · <span data-checked="${escapeHtml(a.id)}">${scanned}</span> checked${queue?.privacy ? ' · ' + queue.privacy + ' queued' : ''}</small>` : ''}</td>
           <td><span class="direction">Outgoing · <span class="status ${state === 'Current' ? '' : 'warning'}">${state}</span>${repairsRemaining ? ` · ${repairsRemaining} queued` : ''}</span>
             <span class="time">Last read · ${timestamp(a.last_success)}</span>
             <span class="direction ${failed || auditFailed ? 'error' : ''}">Incoming · ${inbound}</span>
             ${discrepancies ? `<small class="progress">Last check · ${discrepancies} ${discrepancies === 1 ? 'discrepancy' : 'discrepancies'}</small>` : ''}
             ${
-              reconnect
+              reconnect && !preview
                 ? `<a class="notice" href="/auth/start?reauth=${id}">Reconnect Google</a>`
                 : failed || auditFailed || a.last_error
                   ? '<small class="progress">Automatic retry scheduled. Check Google access if this persists.</small>'
                   : ''
             }
           </td>
-          <td><div class="actions">
+          ${
+            preview
+              ? ''
+              : `<td><div class="actions">
             <form method="POST" action="/accounts/${id}/sync" data-async-action="true">
               <button type="submit" class="btn sync" data-loading-label="Syncing" aria-label="Sync ${email}" title="${syncTooltip}">${icon('sync', 15)} Sync</button>
             </form>
@@ -410,7 +497,8 @@ export function renderAdminPage(
                 </form>
               </div>
             </details>
-          </div></td>
+          </div></td>`
+          }
         </tr>`;
         })
         .join('')}</tbody></table>`

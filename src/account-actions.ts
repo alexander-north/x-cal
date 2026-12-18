@@ -88,18 +88,18 @@ export async function accountAction(
       }
       if (err instanceof SyncLockHeldError) {
         if (prefersJson(request)) {
-          return json(actionError('Sync already in progress', err.message), {
+          return json(actionError('Sync already in progress', 'Try again shortly.'), {
             status: 409,
           });
         }
         return html(
-          `<h1>Sync already in progress</h1><p>${escapeHtml(err.message)}</p><a href="${ADMIN_PATH}">Back</a>`,
+          `<h1>Sync already in progress</h1><p>Try again shortly.</p><a href="${ADMIN_PATH}">Back</a>`,
           {
             status: 409,
           }
         );
       }
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = 'The operation failed. Check the dashboard before retrying.';
       if (prefersJson(request)) {
         return json(
           actionError(fullResync ? 'Full re-sync failed' : 'Sync failed', msg),
@@ -147,18 +147,18 @@ export async function accountAction(
       }
       if (err instanceof SyncLockHeldError) {
         if (prefersJson(request)) {
-          return json(actionError('Sync already in progress', err.message), {
+          return json(actionError('Sync already in progress', 'Try again shortly.'), {
             status: 409,
           });
         }
         return html(
-          `<h1>Sync already in progress</h1><p>${escapeHtml(err.message)}</p><a href="${ADMIN_PATH}">Back</a>`,
+          `<h1>Sync already in progress</h1><p>Try again shortly.</p><a href="${ADMIN_PATH}">Back</a>`,
           {
             status: 409,
           }
         );
       }
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = 'The operation failed. Check the dashboard before retrying.';
       if (prefersJson(request)) {
         return json(actionError('Purge failed', msg), {
           status: 500,
@@ -220,7 +220,11 @@ export async function accountAction(
       }
       return Response.redirect(url.origin + ADMIN_PATH, 302);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = err instanceof SyncLockHeldError
+        ? 'Another sync is in progress. Try again shortly.'
+        : err instanceof AccountSyncNotFoundError
+          ? 'Account not found.'
+          : 'Removal failed. Check the dashboard before retrying.';
       if (prefersJson(request)) {
         return json(actionError('Remove failed', msg), {
           status:

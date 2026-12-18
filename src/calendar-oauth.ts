@@ -7,12 +7,12 @@ import {
 import { encrypt, decrypt } from './crypto';
 import { getAccount, getAccountByEmail, insertAccount } from './db/queries';
 import { ADMIN_PATH, escapeHtml, html, redirect } from './http';
-
-const OAUTH_STATE_TTL_SECONDS = 10 * 60;
+import { OAUTH_STATE_TTL_SECONDS } from './auth-mode';
 
 const OAUTH_STATE_COOKIE = 'xcal_oauth_state';
 
 interface OAuthState {
+  origin?: string;
   adminSubject: string;
   nonce: string;
   mode: 'new' | 'reauth';
@@ -43,6 +43,7 @@ export async function handleOAuthStart(
   }
 
   const oauthState: OAuthState = {
+    origin: url.origin,
     adminSubject,
     nonce: crypto.randomUUID(),
     mode,
@@ -95,6 +96,8 @@ export async function handleOAuthCallback(
   if (
     !state ||
     !oauthState ||
+    // In-flight single-host states may finish only at the original origin.
+    (oauthState.origin ?? env.X_AUTH_ORIGIN ?? url.origin) !== url.origin ||
     oauthState.adminSubject !== adminSubject ||
     oauthState.expiresAt < Date.now() ||
     oauthState.nonce !== state

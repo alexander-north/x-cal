@@ -15,6 +15,49 @@ export const displayScript = `<script>
     });
     media.addEventListener('change', () => update(root.dataset.themeMode));
 
+    const identities = document.getElementById('identities');
+    if (identities) {
+      const form = identities.querySelector('form');
+      const change = form.querySelector('#login-change');
+      const email = form.querySelector('#login-email');
+      const role = form.querySelector('#login-role');
+      const roleHelp = form.querySelector('#role-help');
+      const calendar = form.querySelector('#login-calendar');
+      const draft = form.querySelector('textarea');
+      const status = form.querySelector('[role=status]');
+      function updateRequest() {
+        status.textContent = '';
+        form.querySelector('#verify-login').hidden = change.value !== 'add';
+        role.parentElement.hidden = role.disabled = change.value === 'remove';
+        roleHelp.hidden = role.disabled || !role.value;
+        roleHelp.textContent = role.value === 'owner' ? 'Owners can view and manage every connected calendar.' :
+          'Restricted logins can only view the sync status of one calendar.';
+        calendar.parentElement.hidden = calendar.disabled = role.disabled || role.value !== 'restricted';
+        draft.hidden = !form.checkValidity();
+        const scope = role.disabled ? '' : ' (' + role.value + (calendar.disabled ? '' : ', calendar ' + calendar.value) + ')';
+        draft.value = draft.hidden ? '' : 'Please verify this login for x-cal. ' +
+          change.selectedOptions[0].text + ' for ' + email.value + scope + '.';
+      }
+      document.getElementById('open-identities').addEventListener('click', () => {
+        form.reset();
+        updateRequest();
+        identities.showModal();
+      });
+      form.addEventListener('input', updateRequest);
+      form.addEventListener('submit', async e => {
+        e.preventDefault();
+        updateRequest();
+        if (draft.hidden) return;
+        try {
+          await navigator.clipboard.writeText(draft.value);
+          status.textContent = 'Copied. Ready to send.';
+        } catch {
+          draft.select();
+          status.textContent = 'Select and copy the text above.';
+        }
+      });
+    }
+
     for (const control of document.querySelectorAll('.privacy-control')) {
       const show = () => {
         control.classList.remove('dismissed');

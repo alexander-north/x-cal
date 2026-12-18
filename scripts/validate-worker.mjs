@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { randomBytes, createCipheriv } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { Miniflare, Log, LogLevel, convertV4MiniflareOptions } from 'miniflare';
 import { CalendarServer, json } from '../test/helpers/calendar-server.mjs';
 import { createAccessFixture } from '../test/helpers/access-fixture.mjs';
@@ -532,6 +533,119 @@ try {
   server.pageSize=previousPageSize;
   passed('directional rules preview, replay protection, cleanup, redaction and fresh six-calendar verification');
 
+  // Swap the local Worker to x-auth on the same synthetic D1. All issuer
+  // requests terminate here, including discovery and signing-key retrieval.
+  const origin = 'https://pilot.invalid';
+  const issuer = 'https://auth.example.test/api/auth';
+  const clientId = 'private-pilot';
+  const signer = await generateKeyPair('EdDSA');
+  const jwk = { ...await exportJWK(signer.publicKey), kid: 'test', alg: 'EdDSA', use: 'sig' };
+  let nonce, loginSubject;
+  await mf.setOptions(convertV4MiniflareOptions({
+    ...options,
+    bindings: {
+      ...options.bindings,
+      X_AUTH_ISSUER: issuer,
+      X_AUTH_ENABLED: 'true',
+      X_AUTH_ORIGIN: origin,
+      X_AUTH_CLIENT_ID: clientId,
+      X_AUTH_CLIENT_SECRET: 'synthetic',
+      X_AUTH_SESSION_SECRET: randomBytes(32).toString('base64url'),
+    },
+    outboundService: async request => {
+      if (request.url === issuer + '/.well-known/openid-configuration') {
+        return json({
+          issuer,
+          authorization_endpoint: issuer + '/authorize',
+          token_endpoint: issuer + '/token',
+          jwks_uri: issuer + '/keys',
+          id_token_signing_alg_values_supported: ['EdDSA'],
+        });
+      }
+      if (request.url === issuer + '/keys') return json({ keys: [jwk] });
+      if (!request.url.startsWith(issuer + '/')) return server.fetch(request);
+      assert.equal(request.url, issuer + '/token');
+      return json({
+        access_token: 'synthetic',
+        token_type: 'Bearer',
+        id_token: await new SignJWT({ nonce, email: 'signed-in@example.invalid', email_verified: true }).setIssuer(issuer).setAudience(clientId)
+          .setSubject(loginSubject).setProtectedHeader({ alg: 'EdDSA', kid: 'test' })
+          .setIssuedAt().setExpirationTime('5m').sign(signer.privateKey),
+      });
+    },
+  }));
+  const pilotDb = await mf.getD1Database('DB');
+  await pilotDb.prepare(
+    "INSERT INTO login_identities VALUES (?, 'pilot', 'primary', 'restricted', 'a', 0)"
+  ).bind(issuer).run();
+  const visit = (path, cookie = '') => mf.dispatchFetch(origin + path, {
+    headers: { Cookie: cookie }, redirect: 'manual',
+  });
+  async function signIn(sub) {
+    loginSubject = sub;
+    const login = await visit('/api/xauth/login?returnTo=/admin');
+    assert.equal(login.status, 303);
+    const params = new URL(login.headers.get('Location')).searchParams;
+    nonce = params.get('nonce');
+    const callback = await visit('/api/xauth/callback?code=test&state=' + params.get('state'),
+      login.headers.get('Set-Cookie').split(';')[0]);
+    assert.equal(callback.status, 303, await callback.text());
+    const cookies = callback.headers.getSetCookie();
+    assert.equal(cookies.length, 2);
+    return cookies.find(c => c.startsWith('__Host-x-auth-session=')).split(';')[0];
+  }
+  const session = await signIn('pilot');
+  const restricted = await visit('/admin', session);
+  assert.equal(restricted.status, 200);
+  const body = await restricted.text();
+  assert.match(body, /signed-in@example\.invalid/);
+  assert.match(body, /XAuth · Primary x-cal user · Restricted/);
+  assert.match(body, /a@example\.invalid/);
+  assert.doesNotMatch(body, /b@example\.invalid/);
+  assert.equal((await visit('/admin/status', session)).status, 403);
+  assert.equal((await visit('/admin/rules', session)).status, 403);
+  const switched = await mf.dispatchFetch(origin + '/api/xauth/logout?switch=1', {
+    method: 'POST', headers: { Origin: origin, Cookie: session }, redirect: 'manual',
+  });
+  assert.equal(switched.status, 303);
+  assert.equal(switched.headers.getSetCookie().length, 2);
+  assert.equal(switched.headers.get('Location'), origin + '/api/xauth/login?prompt=login&returnTo=/admin');
+  const chooser = await visit('/api/xauth/login?prompt=login&returnTo=/admin');
+  assert.equal(new URL(chooser.headers.get('Location')).searchParams.get('prompt'), 'login');
+  await pilotDb.prepare("DELETE FROM login_identities WHERE subject='pilot'").run();
+  assert.equal((await visit('/admin', session)).status, 403);
+  passed('x-auth private login, separate cookies, scoped dashboard and immediate local revocation');
+  await pilotDb.prepare(
+    "INSERT INTO login_identities VALUES (?, 'owner-test', 'primary', 'owner', NULL, 0)"
+  ).bind(issuer).run();
+  const owner = await signIn('owner-test');
+  const ownerPage = await visit('/admin', owner);
+  assert.equal(ownerPage.status, 200);
+  const ownerHtml = await ownerPage.text();
+  assert.ok(ownerHtml.includes('href="/admin/rules"'));
+  assert.equal((await visit('/admin/rules', owner)).status, 200);
+  assert.match(ownerHtml, /XAuth · Primary x-cal user · Owner/);
+  assert.match(ownerHtml, /signed-in@example\.invalid/);
+  assert.match(ownerHtml, /action="\/accounts\/a\/privacy\/on"/);
+  assert.equal((await visit('/admin/status', owner)).status, 200);
+  assert.equal((await visit('/admin/status', sessionCookie.split(';')[0])).status, 401);
+  const ownerPost = path => mf.dispatchFetch(origin + path, {
+    method: 'POST', headers: { Origin: origin, Cookie: owner, 'X-Requested-With': 'fetch' },
+    redirect: 'manual',
+  });
+  for (const action of ['sync', 'full-reset']) {
+    const result = await ownerPost('/accounts/a/' + action);
+    assert.equal(result.status, 200, await result.text());
+  }
+  for (const state of ['on', 'off']) {
+    assert.equal((await ownerPost('/accounts/a/privacy/' + state)).status, 303);
+    assert.equal(await pilotDb.prepare("SELECT privacy_mode FROM accounts WHERE id='a'").first('privacy_mode'), Number(state === 'on'));
+  }
+  assert.equal((await ownerPost('/sync/trigger')).status, 302);
+  assert.equal((await ownerPost('/accounts/b/purge')).status, 200);
+  assert.equal((await ownerPost('/accounts/c/delete')).status, 200);
+  assert.deepEqual((await pilotDb.prepare('PRAGMA foreign_key_check').all()).results, []);
+  passed('x-auth owner identity, Access isolation, sync, full reset, privacy, purge and removal on synthetic calendars');
   console.log(
     JSON.stringify({
       passed: results.length,
