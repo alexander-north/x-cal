@@ -1,4 +1,5 @@
 import type { EventRow } from '../types';
+import { isPrivate, sourceEvent } from './model';
 import { RunContext, nowIso } from './runtime';
 
 export function eventStatements(
@@ -31,10 +32,32 @@ export function eventStatements(
         ]
       : []),
     ...queueStatements(ctx, changed),
+    ...(changed.length && rows.some((r) => isPrivate(sourceEvent(r)))
+      ? [hideTitles(ctx, changed)]
+      : []),
   ];
+}
+// Ordinary work leaves past copies alone. A private event must also lose the
+// title on those, so queue every copy that still has one as a privacy update.
+function hideTitles(ctx: RunContext, eventIds: string[]): D1PreparedStatement {
+  const now = Date.now();
+  return ctx.env.DB.prepare(
+    `INSERT INTO sync_repairs(id,source_account_id,event_id,target_account_id,action,created_at,updated_at,revision,priority,deadline,privacy_job)
+    SELECT lower(hex(randomblob(16))),e.source_account_id,e.id,c.target_account_id,'update',?,?,e.hash,
+      CASE WHEN c.applied_end<=? THEN 3 ELSE 1 END,?+CASE WHEN c.applied_end<=? THEN 86400000 ELSE 1800000 END,1
+    FROM json_each(?) j CROSS JOIN events e ON e.id=j.value JOIN copies c ON c.event_id=e.id
+    WHERE json_extract(e.source_json,'$.visibility')='private' AND c.remote_state<>'deleted'
+      AND (c.applied_json IS NULL OR json_extract(c.applied_json,'$.description') IS NOT NULL)
+    ON CONFLICT(event_id,target_account_id) DO UPDATE SET privacy_job=1,
+      priority=MIN(sync_repairs.priority,excluded.priority),deadline=MIN(sync_repairs.deadline,excluded.deadline),
+      attempts=CASE WHEN sync_repairs.revision IS excluded.revision THEN sync_repairs.attempts ELSE 0 END,
+      next_attempt=CASE WHEN sync_repairs.revision IS excluded.revision THEN sync_repairs.next_attempt ELSE '' END,
+      revision=excluded.revision`
+  ).bind(nowIso(), nowIso(), now, now, now, JSON.stringify(eventIds));
 }
 // The minimum impact includes the last applied interval and all unresolved edits.
 // Unknown legacy intervals are urgent. Superseding a job never extends its deadline.
+// New content starts with a fresh retry; a destination outage has its own backoff.
 export function queueStatements(
   ctx: RunContext,
   eventIds: string[],
@@ -74,6 +97,8 @@ export function queueStatements(
       promote_at=CASE WHEN MIN(sync_repairs.priority,excluded.priority)=0 THEN NULL
         ELSE MIN(COALESCE(sync_repairs.promote_at,excluded.promote_at),excluded.promote_at) END,
       recovery=MAX(sync_repairs.recovery,excluded.recovery),
+      attempts=CASE WHEN sync_repairs.revision IS excluded.revision THEN sync_repairs.attempts ELSE 0 END,
+      next_attempt=CASE WHEN sync_repairs.revision IS excluded.revision THEN sync_repairs.next_attempt ELSE '' END,
       lookup_page_token=CASE WHEN sync_repairs.revision IS excluded.revision THEN sync_repairs.lookup_page_token ELSE NULL END
   `
     ).bind(

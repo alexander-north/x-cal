@@ -138,7 +138,7 @@ function incomingPrivacy(
     </form>`
     }
     <button type="button" class="privacy-help" aria-label="How incoming privacy works" aria-describedby="${tip}">${icon('info')}</button>
-    <span role="tooltip" id="${tip}">On shows “Busy” for events copied into this calendar. Off shows the event title and source email. Updates include past copies and can take time. Original events stay unchanged.</span>
+    <span role="tooltip" id="${tip}">On shows “Busy” for events copied into this calendar. Off shows the event title and source email, except for events marked private in Google. Updates include past copies and can take time. Original events stay unchanged.</span>
   </div>`;
 }
 
@@ -254,7 +254,7 @@ function activityRows(logs: SyncLogRow[], accounts: AccountRow[]) {
 function calendarDialog() {
   return `<dialog class="modal" id="new-calendar" aria-labelledby="new-calendar-title">
     <h2 id="new-calendar-title">Add calendar</h2>
-    <p>Choose how events from your other calendars will appear here before sync starts. Outgoing events follow the receiving calendars’ default privacy settings. Existing custom rules apply only to the calendars you selected. Reconnecting keeps your settings.</p>
+    <p>Choose how events from your other calendars will appear here before sync starts. This calendar’s own events are sent to your other calendars as Busy until you choose Details in Sync rules. Reconnecting keeps your settings.</p>
     <div class="choices">
       <a class="btn btn-primary" href="/auth/start?privacy=on">Show Busy only</a>
       <a class="btn" href="/auth/start">Include titles and source email</a>
@@ -342,6 +342,8 @@ export function renderAdminPage(
         ? `${health.repairsRemaining} updates queued`
         : accounts.some((a) => a.privacy_cursor)
           ? 'Applying calendar settings to existing copies.'
+          : accounts.some((a) => a.private_scan)
+            ? 'Checking existing copies for events marked private.'
           : discrepancies
             ? 'The last check found differences. Verify again after changes finish syncing.'
             : 'Changes sync automatically in the background.';

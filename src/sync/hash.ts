@@ -15,6 +15,8 @@ export function computeEventHash(event: GoogleCalendarEvent): string {
     event.transparency ?? 'opaque',
     event.attendees?.find((a) => a.self)?.responseStatus ?? null,
     event.eventType ?? 'default',
+    // Appended only when set, so other events keep their existing revision.
+    ...(event.visibility === 'private' ? ['private'] : []),
   ]);
 }
 export function isAllDay(event: GoogleCalendarEvent): boolean {

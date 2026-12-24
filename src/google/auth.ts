@@ -100,7 +100,7 @@ export async function refreshAccessToken(
   const expiry = Math.floor(Date.now() / 1000) + data.expires_in;
   const encryptedAccess = await encrypt(data.access_token, env.ENCRYPTION_KEY);
 
-  await updateAccountTokens(env.DB, account.id, encryptedAccess, expiry);
+  await updateAccountTokens(env.DB, account, encryptedAccess, expiry);
 
   return { accessToken: data.access_token, expiry };
 }

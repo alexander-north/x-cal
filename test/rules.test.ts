@@ -230,8 +230,9 @@ it('does not delete a block that lost its ownership proof', async () => {
   await ticks(10);
   expect(s.google('b').get(block.id)?.summary).toBe('Keep me');
   expect(
-    s.sql.prepare("SELECT target_error FROM accounts WHERE id='b'").get()
-      ?.target_error
+    s.sql
+      .prepare("SELECT last_error FROM sync_repairs WHERE target_account_id='b'")
+      .get()?.last_error
   ).toContain('ownership changed');
   expect(s.google('a').get('source-event')?.summary).toBe('Meeting');
 });

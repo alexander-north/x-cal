@@ -60,7 +60,7 @@ function matrix({ calendars, rules, stamp }: RuleState, changes: Estimate[]) {
    <h1>Sync rules</h1>
    <p class="intro">Choose what each source calendar sends to each destination. The reverse direction has its own setting.</p>
    <div class="legend">
-     <span><strong class="details">Details</strong> Title and source email</span>
+     <span><strong class="details">Details</strong> Title and source email. Events marked private in Google are still sent as Busy.</span>
      <span><strong class="busy">Busy</strong> Time only, with a Busy label</span>
      <span><strong class="off">Off</strong> No active copies</span>
    </div>
@@ -95,7 +95,7 @@ function matrix({ calendars, rules, stamp }: RuleState, changes: Estimate[]) {
    </form>
    <details class="defaults panel"><summary>History and calendar defaults</summary>
      <p>Switching to Busy or Details also updates tracked past copies. Off removes current and upcoming managed blocks. Past copies stay unless you choose to remove them during review. Original events stay unchanged.</p>
-     <p>Presets change only this draft. New connections use the receiving calendar’s default until you customize that direction. A destination with custom rules is managed here.</p>
+     <p>Presets change only this draft. A newly added calendar sends Busy until you choose Details for a direction. What it receives follows the choice made when adding it. A destination with custom rules is managed here.</p>
      ${calendars.map((c) => `<div class="default-line"><bdi>${esc(c.email)}</bdi><strong>${labels[defaultMode(c)]}</strong></div>`).join('')}
    </details>
  </section>`;
@@ -128,7 +128,7 @@ function review({ state, estimates, plan }: Preview) {
        <div class="route"><bdi>${name(c.source_id)}</bdi> → <bdi>${name(c.target_id)}</bdi></div>
        <div class="switch"><span>${labels[c.from]}</span> → <strong class="${c.mode}">${labels[c.mode]}</strong></div>
        <div class="impact">${action}.${c.unknown ? ' Check ' + c.unknown + ' pending or unclassified copies.' : ''}
-        ${c.mode === 'details' ? '<div class="notice">Titles and source email will be visible on this calendar, including on past copies.</div>' : ''}
+        ${c.mode === 'details' ? '<div class="notice">Titles and source email will be visible on this calendar, including on past copies. Events marked private in Google stay Busy.</div>' : ''}
         ${
           off
             ? `<p>Past copies keep their existing details by default.</p>

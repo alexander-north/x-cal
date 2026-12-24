@@ -33,40 +33,57 @@ export async function getAccountByEmail(
     .first<AccountRow>();
 }
 
+// Sync starts before the owner can open Sync rules, so a new calendar must not
+// inherit Details from its destinations. It sends Busy until they choose more.
+// The account and its rules commit together. The first poll waits a minute: a
+// scheduler turn already in progress may have loaded the rules without these.
 export async function insertAccount(
   db: D1Database,
   account: AccountRow
 ): Promise<void> {
-  await db
-    .prepare(
-      `INSERT INTO accounts (id, email, access_token, refresh_token, token_expiry, calendar_id, sync_token, added_at, privacy_mode)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .bind(
-      account.id,
-      account.email,
-      account.access_token,
-      account.refresh_token,
-      account.token_expiry,
-      account.calendar_id,
-      account.sync_token,
-      account.added_at,
-      account.privacy_mode ?? 0
-    )
-    .run();
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO accounts (id, email, access_token, refresh_token, token_expiry, calendar_id, sync_token, added_at, privacy_mode, next_poll)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        account.id,
+        account.email,
+        account.access_token,
+        account.refresh_token,
+        account.token_expiry,
+        account.calendar_id,
+        account.sync_token,
+        account.added_at,
+        account.privacy_mode ?? 0,
+        Date.now() + 60000
+      ),
+    db
+      .prepare(
+        `INSERT INTO sync_rules(source_id,target_id,mode)
+       SELECT ?,id,'busy' FROM accounts WHERE id<>? AND privacy_mode=0`
+      )
+      .bind(account.id, account.id),
+    db.prepare(
+      'UPDATE sync_control SET rules_version=rules_version+1 WHERE id=1'
+    ),
+  ]);
 }
 
+// A refresh that began before the owner reconnected must not replace the new
+// access token with one from the old grant.
 export async function updateAccountTokens(
   db: D1Database,
-  id: string,
+  account: Pick<AccountRow, 'id' | 'refresh_token'>,
   accessToken: string,
   tokenExpiry: number
 ): Promise<void> {
   await db
     .prepare(
-      'UPDATE accounts SET access_token = ?, token_expiry = ? WHERE id = ?'
+      'UPDATE accounts SET access_token = ?, token_expiry = ? WHERE id = ? AND refresh_token = ?'
     )
-    .bind(accessToken, tokenExpiry, id)
+    .bind(accessToken, tokenExpiry, account.id, account.refresh_token)
     .run();
 }
 

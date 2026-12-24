@@ -39,7 +39,7 @@ export async function getSyncHealth(env: Env) {
   const accounts = (
     await env.DB.prepare(
       `SELECT id,mode,last_success,last_error,
-    covered_until,backfill_done,target_error,watch_until,watch_address,watch_error,privacy_cursor,force_scan,scan_state IS NOT NULL AS scanning FROM accounts`
+    covered_until,backfill_done,target_error,watch_until,watch_address,watch_error,privacy_cursor,private_scan,force_scan,scan_state IS NOT NULL AS scanning FROM accounts`
     ).all<AccountRow & { scanning: number }>()
   ).results;
   const control = await env.DB.prepare(
@@ -162,7 +162,10 @@ export async function getSyncHealth(env: Env) {
   const converged =
     !head &&
     !orphan &&
-    !accounts.some((a) => a.privacy_cursor || a.force_scan || !a.backfill_done);
+    !accounts.some(
+      (a) =>
+        a.privacy_cursor || a.private_scan || a.force_scan || !a.backfill_done
+    );
   return {
     ok: issues.length === 0,
     state: issues.length ? 'degraded' : converged ? 'healthy' : 'catching_up',

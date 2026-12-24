@@ -35,7 +35,16 @@ export class System {
   afterList: (() => Promise<void>) | null = null;
   pageSize = 50;
   timeZone = 'America/New_York';
+  timeZones = new Map<string, string>();
   emptyManagedPages = 0;
+  // Google may split a filtered listing anywhere and end it with an empty page.
+  shortManagedPages = false;
+  // Refuse individual writes with a status, unlike failures for a whole calendar.
+  refuse:
+    | ((write: { method: string; calendar: string; id: string; body: any }) =>
+        | number
+        | undefined)
+    | null = null;
   version = 0;
   journal: Array<{ v: number; calendar: string; event: GoogleCalendarEvent }> =
     [];
@@ -177,6 +186,10 @@ export class System {
       new Response(JSON.stringify(data), { status });
     const failure = this.failures.get(`${method}:${calendar}`);
     if (failure) return json({ error: 'Injected API failure' }, failure);
+    const refusal =
+      method !== 'GET' &&
+      this.refuse?.({ method, calendar, id: id ?? body?.id, body });
+    if (refusal) return json({ error: 'Injected refusal' }, refusal);
     if (method === 'GET' && !id) {
       const filters = url.searchParams.getAll('privateExtendedProperty');
       let items: GoogleCalendarEvent[],
@@ -230,13 +243,16 @@ export class System {
         this.pages.set(nextPageToken, { items, index, v, range });
         return json({ items: [], nextPageToken });
       }
-      const limit = Math.min(
-        this.pageSize,
-        Number(url.searchParams.get('maxResults')) || 50
-      );
+      const short = this.shortManagedPages && filters.length > 0;
+      const limit = short
+        ? 1
+        : Math.min(
+            this.pageSize,
+            Number(url.searchParams.get('maxResults')) || 50
+          );
       const slice = structuredClone(items.slice(index, index + limit));
       let nextPageToken: string | undefined;
-      if (index + limit < items.length) {
+      if (index + limit < items.length || (short && index < items.length)) {
         nextPageToken = crypto.randomUUID();
         this.pages.set(nextPageToken, {
           items,
@@ -252,7 +268,7 @@ export class System {
       }
       return json({
         items: slice,
-        timeZone: this.timeZone,
+        timeZone: this.timeZones.get(calendar) ?? this.timeZone,
         ...(nextPageToken ? { nextPageToken } : { nextSyncToken: `v${v}` }),
       });
     }

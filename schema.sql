@@ -276,3 +276,6 @@ END;
 CREATE TRIGGER rules_after_delete AFTER DELETE ON sync_rules BEGIN
   UPDATE sync_control SET rule_rows=(SELECT rule_rows FROM current_rules) WHERE id=1;
 END;
+
+-- Progress of the one-time search for private originals copied with titles.
+ALTER TABLE accounts ADD COLUMN private_scan TEXT;

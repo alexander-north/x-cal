@@ -31,6 +31,7 @@ import {
   RunContext,
   SyncLockHeldError,
 } from './runtime';
+import { TARGET_RETRY_MS } from './resume';
 import { eventStatements, queueStatements } from './store';
 
 export interface MutationCounts {
@@ -66,9 +67,17 @@ function ready(source: AccountRow, event: EventRow): boolean {
       JSON.parse(source.scan_state).generation === event.seen_scan)
   );
 }
+// A refusal that concerns one copy says nothing about the rest of its calendar.
+// Every other failure (credentials, quota, network) pauses that destination.
+class CopyError extends Error {}
+const isCopyFailure = (error: unknown) =>
+  error instanceof CopyError ||
+  (error instanceof CalendarApiError &&
+    [400, 409, 412, 413, 422].includes(error.status));
+
 function requireEtag(event: GoogleCalendarEvent): string {
   if (!event.etag)
-    throw new Error(
+    throw new CopyError(
       `Google omitted etag for ${event.id}; refusing an unconditional mutation`
     );
   return event.etag;
@@ -108,7 +117,7 @@ async function disableCopy(
         remote.id !== copy.google_event_id ||
         !owns(remote, source.id, event.google_event_id)
       )
-        throw new Error(
+        throw new CopyError(
           'Managed block ownership changed. No event was removed.'
         );
       if (
@@ -232,6 +241,20 @@ async function reconcile(
         .bind(event.id, target.id),
     ]);
   }
+  // Google may return a short page while more remain. Continue from there, but
+  // list from the start after a deletion because it can shift later pages.
+  // Every turn therefore deletes a duplicate or moves on, and always finishes.
+  const continueLookup = async (removed: number) => {
+    if (!removed)
+      await ctx.write([
+        db
+          .prepare(
+            'UPDATE sync_repairs SET lookup_page_token=?,updated_at=? WHERE event_id=? AND target_account_id=?'
+          )
+          .bind(candidates.nextPageToken!, nowIso(), event.id, target.id),
+      ]);
+    return false;
+  };
   const managed = (candidates.items ?? []).filter(
     (e) => owns(e, source.id, event.google_event_id) && e.status !== 'cancelled'
   );
@@ -240,7 +263,7 @@ async function reconcile(
     remote.status !== 'cancelled' &&
     !owns(remote, source.id, event.google_event_id)
   )
-    throw new Error(
+    throw new CopyError(
       `Copy ${remote.id} lost its ownership metadata; no calendar mutation performed`
     );
   // An audit may discover an old block moved into the live window. Restore its
@@ -271,7 +294,11 @@ async function reconcile(
     const historical = {
       ...event,
       ...eventInterval(remote, target.time_zone ?? 'UTC'),
-      source_json: JSON.stringify({ start: remote.start, end: remote.end }),
+      source_json: JSON.stringify({
+        start: remote.start,
+        end: remote.end,
+        visibility: sourceEvent(event).visibility,
+      }),
     };
     const desired = payload(source, historical, target);
     if (!matches(remote, desired)) {
@@ -314,7 +341,7 @@ async function reconcile(
       );
       counts.deleted++;
     }
-    if (candidates.nextPageToken) return false;
+    if (candidates.nextPageToken) return continueLookup(all.size);
     await acknowledge(ctx, event, target, copy, event.hash, 'deleted', work);
     return true;
   }
@@ -384,14 +411,14 @@ async function reconcile(
               )
               .bind(remoteId(), copy!.id),
           ]);
-        throw new Error(
+        throw new CopyError(
           'Conflicting Google ID is not readable yet; retrying safely'
         );
       }
     }
   }
   if (!owns(remote, source.id, event.google_event_id))
-    throw new Error('Google event ID collision: ownership does not match');
+    throw new CopyError('Google event ID collision: ownership does not match');
   if (!matches(remote, desired)) {
     await ctx.renew();
     remote = await updateEvent(
@@ -405,6 +432,7 @@ async function reconcile(
     counts.updated++;
   }
   // Remove duplicates only after the canonical block is successfully present.
+  let removed = 0;
   for (const extra of managed) {
     if (extra.id === remote.id) continue;
     if (!ctx.canWork(5, 1)) return false;
@@ -417,8 +445,9 @@ async function reconcile(
       requireEtag(extra)
     );
     counts.deleted++;
+    removed++;
   }
-  if (candidates.nextPageToken) return false;
+  if (candidates.nextPageToken) return continueLookup(removed);
   await acknowledge(
     ctx,
     event,
@@ -535,6 +564,7 @@ export async function drainRepairs(
   due.sort(
     (a, b) =>
       (a.priority ?? 0) - (b.priority ?? 0) ||
+      Number(a.attempts > 0) - Number(b.attempts > 0) ||
       (a.deadline ?? 0) - (b.deadline ?? 0)
   );
   // Reserve a slot every tenth minute, alternating month/distant work. Merely
@@ -548,7 +578,8 @@ export async function drainRepairs(
     const distant = due.findIndex((w) => w.priority === tier);
     if (distant > 0) due.unshift(...due.splice(distant, 1));
   }
-  const failedTargets = new Set<string>();
+  const failedTargets = new Set<string>(),
+    rejected = new Map<string, number>();
   for (const work of due) {
     if (!ctx.canWork(work.lookup_page_token ? 12 : 8, 4)) break;
     if (failedTargets.has(work.target_account_id)) continue;
@@ -570,8 +601,8 @@ export async function drainRepairs(
     const { created, updated, deleted } = counts;
     let failure: string | undefined;
     try {
-      const done = await reconcile(work, source, target, event, ctx, counts);
-      if (!done) break;
+      // Unfinished work stays queued. It must not hold up other calendars.
+      await reconcile(work, source, target, event, ctx, counts);
     } catch (error) {
       if (
         error instanceof SyncLockHeldError ||
@@ -582,21 +613,27 @@ export async function drainRepairs(
       ctx.changed = true;
       failure = message;
       counts.errors.push(`${target.email}: ${message}`);
-      failedTargets.add(target.id);
+      const copyFailure = isCopyFailure(error);
+      const rejections = (rejected.get(target.id) ?? 0) + 1;
+      rejected.set(target.id, rejections);
+      // Several rejected copies must not use up the turn either.
+      if (!copyFailure || rejections >= 2) failedTargets.add(target.id);
       if (ctx.dbLeft < 4) break;
       const attempts = (work.attempts ?? 0) + 1;
+      const retryAfter =
+        error instanceof CalendarApiError ? error.retryAfterMs : 0;
+      const delay = Math.min(3600000, 60000 * 2 ** Math.min(attempts - 1, 6));
       const retryAt = new Date(
-        Date.now() +
-          Math.max(
-            error instanceof CalendarApiError ? error.retryAfterMs : 0,
-            Math.min(3600000, 60000 * 2 ** Math.min(attempts - 1, 6))
-          )
+        Date.now() + Math.max(retryAfter, delay)
       ).toISOString();
+      // A failure of credentials that the owner has replaced since this turn
+      // began says nothing about the new ones. Leave that work due.
       await ctx.write([
         db
           .prepare(
             `INSERT INTO sync_repairs(id,source_account_id,event_id,target_account_id,action,last_error,created_at,updated_at,attempts,next_attempt)
-        VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(event_id,target_account_id) DO UPDATE SET last_error=excluded.last_error,updated_at=excluded.updated_at,attempts=excluded.attempts,next_attempt=excluded.next_attempt,lookup_page_token=NULL`
+        VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(event_id,target_account_id) DO UPDATE SET last_error=excluded.last_error,updated_at=excluded.updated_at,attempts=excluded.attempts,next_attempt=excluded.next_attempt,lookup_page_token=NULL
+        WHERE (SELECT refresh_token FROM accounts WHERE id=excluded.target_account_id)=?`
           )
           .bind(
             work.repair_id ?? crypto.randomUUID(),
@@ -608,13 +645,26 @@ export async function drainRepairs(
             nowIso(),
             nowIso(),
             attempts,
-            retryAt
+            retryAt,
+            target.refresh_token
           ),
-        db
-          .prepare(
-            'UPDATE accounts SET target_retry=?,target_error=? WHERE id=?'
-          )
-          .bind(Date.parse(retryAt), message, target.id),
+        // A repeatedly failing copy backs off on its own. Its age must not
+        // decide how long the whole destination waits.
+        ...(copyFailure
+          ? []
+          : [
+              db
+                .prepare(
+                  'UPDATE accounts SET target_retry=?,target_error=? WHERE id=? AND refresh_token=?'
+                )
+                .bind(
+                  Date.now() +
+                    Math.max(retryAfter, Math.min(delay, TARGET_RETRY_MS)),
+                  message,
+                  target.id,
+                  target.refresh_token
+                ),
+            ]),
       ]);
     } finally {
       if (

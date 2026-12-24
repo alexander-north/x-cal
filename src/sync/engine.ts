@@ -14,7 +14,8 @@ import {
   SyncLockHeldError,
 } from './runtime';
 import { advanceVerification } from './verify';
-import { advancePrivacy } from './privacy';
+import { advancePrivacy, findPrivateEvents } from './privacy';
+import { retryNow } from './resume';
 import { repairCount } from './store';
 import { migrateSchedule, backfillTarget, promoteRepairs } from './schedule';
 import { runAudit } from './audit';
@@ -52,8 +53,15 @@ async function run(
       if (ctx.dbLeft >= 2)
         await ctx.write([
           ctx.env.DB.prepare(
-            'UPDATE accounts SET last_error=?,last_attempt=?,next_poll=? WHERE id=?'
-          ).bind(errors[0], nowIso(), Date.now() + 180000, account.id),
+            // Not if the owner has reconnected since this turn read the account.
+            'UPDATE accounts SET last_error=?,last_attempt=?,next_poll=? WHERE id=? AND refresh_token=?'
+          ).bind(
+            errors[0],
+            nowIso(),
+            Date.now() + 180000,
+            account.id,
+            account.refresh_token
+          ),
         ]);
     }
   }
@@ -173,8 +181,14 @@ export async function syncNextAccount(env: Env): Promise<void> {
         if (!(error instanceof BudgetExhaustedError) && ctx.dbLeft >= 2)
           await ctx.write([
             ctx.env.DB.prepare(
-              'UPDATE accounts SET last_error=?,last_attempt=?,next_poll=? WHERE id=?'
-            ).bind(String(error), nowIso(), Date.now() + 180000, account.id),
+              'UPDATE accounts SET last_error=?,last_attempt=?,next_poll=? WHERE id=? AND refresh_token=?'
+            ).bind(
+              String(error),
+              nowIso(),
+              Date.now() + 180000,
+              account.id,
+              account.refresh_token
+            ),
           ]);
       }
     }
@@ -186,6 +200,7 @@ export async function syncNextAccount(env: Env): Promise<void> {
       await runAudit(ctx, accounts);
       await reconcileOrphan(ctx, accounts);
     }
+    await findPrivateEvents(ctx, accounts);
     await advancePrivacy(ctx, accounts);
     const counts = await drainRepairs(ctx, accounts);
     errors.push(...counts.errors);
@@ -260,6 +275,7 @@ export async function syncAccountById(
         repairsRemaining: 1,
         tokenAdvanced: false,
       };
+    await retryNow(ctx, account, accounts);
     await initializeJobs(ctx, accounts);
     await backfillTarget(ctx, accounts);
     await promoteRepairs(ctx);

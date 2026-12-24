@@ -174,6 +174,19 @@ it('shows only the active signed identity, even when both providers have session
   expect(second).not.toContain('operator@example.invalid');
 });
 
+it('warns a restricted owner when Google refuses a copy on their calendar', async () => {
+  const session = await login('work-login');
+  const page = async () => (await visit('/admin', session)).text();
+  sys.sql.exec(`INSERT INTO events(id,source_account_id,google_event_id,title,start_time,end_time,last_updated,hash)
+      VALUES('e','home','g','Private title','','','','h');
+    INSERT INTO sync_repairs(id,source_account_id,event_id,target_account_id,action,created_at,updated_at)
+      VALUES('r','home','e','work','upsert','','')`);
+  expect(await page()).not.toContain('reported a problem');
+  sys.sql.exec("UPDATE sync_repairs SET last_error='Refused: Private title'");
+  expect(await page()).toContain('reported a problem');
+  expect(await page()).not.toContain('Private title');
+});
+
 it('escapes display claims and never fills an absent email from a calendar', async () => {
   profile = { email: '<img src=x>@example.test', email_verified: true };
   const page = await (await visit('/admin', await login('work-login'))).text();
@@ -348,7 +361,14 @@ it('keeps Calendar consent separate and binds reauthorization to the initiating 
   const path = '/auth/callback' + query;
   expect((await visit(path, other + '; ' + state)).status).toBe(400);
   expect(calendarRedirects).toEqual([]);
+  // The real callback also ends the waits left by the revoked sign-in.
+  sys.sql.exec(`UPDATE accounts SET last_error='invalid_grant',target_error='401',target_retry=${Date.now() + 200000},
+    next_poll=9999999999999`);
   expect((await visit(path, owner + '; ' + state)).status).toBe(302);
+  const waiting = (id: string) => ({ ...sys.sql.prepare(
+    'SELECT last_error,target_error,target_retry>0 AS paused,next_poll>0 AS idle FROM accounts WHERE id=?').get(id) });
+  expect(waiting('home')).toEqual({ last_error: null, target_error: null, paused: 0, idle: 0 });
+  expect(waiting('work')).toEqual({ last_error: 'invalid_grant', target_error: '401', paused: 1, idle: 1 });
   expect(calendarRedirects).toEqual([origin + '/auth/callback']);
   expect(sys.sql.prepare("SELECT refresh_token FROM accounts WHERE id='home'").get()?.refresh_token).toBe('unused');
 });

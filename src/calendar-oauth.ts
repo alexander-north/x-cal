@@ -8,6 +8,7 @@ import { encrypt, decrypt } from './crypto';
 import { getAccount, getAccountByEmail, insertAccount } from './db/queries';
 import { ADMIN_PATH, escapeHtml, html, redirect } from './http';
 import { OAUTH_STATE_TTL_SECONDS } from './auth-mode';
+import { reconnectAccount } from './sync/resume';
 
 const OAUTH_STATE_COOKIE = 'xcal_oauth_state';
 
@@ -160,12 +161,13 @@ export async function handleOAuthCallback(
     : existing!.refresh_token;
 
   if (existing) {
-    // Update tokens
-    await env.DB.prepare(
-      'UPDATE accounts SET access_token = ?, refresh_token = ?, token_expiry = ? WHERE id = ?'
-    )
-      .bind(encryptedAccess, encryptedRefresh, expiry, existing.id)
-      .run();
+    await reconnectAccount(
+      env.DB,
+      existing.id,
+      encryptedAccess,
+      encryptedRefresh,
+      expiry
+    );
   } else {
     const account: AccountRow = {
       id: crypto.randomUUID(),

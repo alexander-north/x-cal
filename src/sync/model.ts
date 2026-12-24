@@ -39,9 +39,19 @@ export function inWindow(
     Date.parse(event.start.dateTime ?? '') < now + WINDOW_MS
   );
 }
+// Calendars can contain timed events that end the instant they start, such as
+// an invitation without an end time. They are valid but occupy no time.
+function isMoment({ start, end }: GoogleCalendarEvent): boolean {
+  return (
+    !!start?.dateTime &&
+    !!end?.dateTime &&
+    Date.parse(start.dateTime) === Date.parse(end.dateTime)
+  );
+}
 export function blocksTime(event: GoogleCalendarEvent): boolean {
   return (
     event.status !== 'cancelled' &&
+    !isMoment(event) &&
     event.transparency !== 'transparent' &&
     event.eventType !== 'workingLocation' &&
     event.attendees?.find((a) => a.self)?.responseStatus !== 'declined'
@@ -68,7 +78,7 @@ export function validateTimeRange(event: GoogleCalendarEvent): void {
         end!.date! > start!.date!
       : validInstant(start?.dateTime) &&
         validInstant(end?.dateTime) &&
-        Date.parse(end!.dateTime!) > Date.parse(start!.dateTime!);
+        Date.parse(end!.dateTime!) >= Date.parse(start!.dateTime!);
   if (!valid)
     throw new Error(
       `Event ${event.id} has an invalid or ambiguous time range; source scan stopped`
@@ -90,6 +100,10 @@ export function sourceEvent(row: EventRow): GoogleCalendarEvent {
         recurringEventId: row.recurring_event_id ?? undefined,
       };
 }
+// Google treats "confidential" as an older name for "private".
+export function isPrivate(event: GoogleCalendarEvent): boolean {
+  return event.visibility === 'private' || event.visibility === 'confidential';
+}
 // Store only fields needed for mirroring, not descriptions or attendees' identities.
 export function compactEvent(e: GoogleCalendarEvent): GoogleCalendarEvent {
   return {
@@ -102,9 +116,22 @@ export function compactEvent(e: GoogleCalendarEvent): GoogleCalendarEvent {
     recurringEventId: e.recurringEventId,
     transparency: e.transparency,
     eventType: e.eventType,
+    visibility: isPrivate(e) ? 'private' : undefined,
     attendees: e.attendees
       ?.filter((a) => a.self)
       .map((a) => ({ self: true, responseStatus: a.responseStatus })),
+  };
+}
+const revision = (desired: number, source: GoogleCalendarEvent) =>
+  `3:${desired}:${computeEventHash(source)}`;
+// Record the visibility of an event stored before it was tracked. Its time and
+// desired state are unchanged, so a past block keeps its original interval.
+export function markPrivate(row: EventRow): EventRow {
+  const source = compactEvent({ ...sourceEvent(row), visibility: 'private' });
+  return {
+    ...row,
+    source_json: JSON.stringify(source),
+    hash: revision(row.desired ?? 0, source),
   };
 }
 export function normalizeEvent(
@@ -114,6 +141,13 @@ export function normalizeEvent(
   generation?: string
 ): EventRow {
   const compact = compactEvent(event);
+  // A deleted original no longer reports its visibility. Its title stays private.
+  if (
+    event.status === 'cancelled' &&
+    existing &&
+    isPrivate(sourceEvent(existing))
+  )
+    compact.visibility = 'private';
   const desired =
     blocksTime(event) && inWindow(event, account.time_zone ?? 'UTC', Date.now())
       ? 1
@@ -139,15 +173,16 @@ export function normalizeEvent(
     status: event.status ?? 'confirmed',
     recurring_event_id: event.recurringEventId ?? null,
     last_updated: event.updated ?? new Date().toISOString(),
-    hash: `3:${desired}:${computeEventHash(compact)}`,
+    hash: revision(desired, compact),
     source_json: JSON.stringify(compact),
     desired,
     seen_scan: generation ?? existing?.seen_scan ?? null,
   };
 }
 export function payload(source: AccountRow, event: EventRow, target: AccountRow): BusyBlockPayload {
-  const privateCopy = Boolean(target.privacy_mode);
   const original = sourceEvent(event);
+  // The owner's choice on the event itself takes precedence over any rule.
+  const privateCopy = Boolean(target.privacy_mode) || isPrivate(original);
   if (!original.start || !original.end)
     throw new Error('Source event has no time range');
   return {
