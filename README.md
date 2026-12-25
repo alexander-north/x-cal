@@ -113,7 +113,7 @@ For bug reports, use synthetic examples. Never attach OAuth files, real event de
 
 ## Production updates
 
-Apply pending D1 migrations in order, through [0010_private_events.sql](migrations/0010_private_events.sql), before releasing the matching Worker. Migration 0010 requests one check of each calendar for private events that were already copied with titles. The dashboard shows sync in progress until it finishes. The check cannot hide a title whose original event was already deleted, or a past copy in a direction set to Off. Remove those by hand if they matter.
+Apply pending D1 migrations in order, through [0011_blocking_events_index.sql](migrations/0011_blocking_events_index.sql), before releasing the matching Worker. Migration 0010 requests one check of each calendar for private events that were already copied with titles. The dashboard shows sync in progress until it finishes. The check cannot hide a title whose original event was already deleted, or a past copy in a direction set to Off. Remove those by hand if they matter. Migration 0011 only narrows an index, so it also works with the previous Worker.
 
 See [private releases](RELEASE.md) for protected public checks, operator approval, encrypted local configuration and Worker rollback.
 

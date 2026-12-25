@@ -135,7 +135,7 @@ ALTER TABLE sync_repairs ADD COLUMN deadline INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE sync_repairs ADD COLUMN impact_start INTEGER;
 ALTER TABLE sync_repairs ADD COLUMN promote_at INTEGER;
 ALTER TABLE sync_repairs ADD COLUMN recovery INTEGER NOT NULL DEFAULT 0;
-CREATE INDEX idx_events_window ON events(end_ms,id,start_ms);
+CREATE INDEX idx_events_window ON events(end_ms,id,start_ms) WHERE desired=1;
 CREATE INDEX idx_events_source_window ON events(source_account_id,end_ms,id,start_ms);
 CREATE INDEX idx_copies_window ON copies(target_account_id,applied_end,applied_start);
 CREATE INDEX idx_repairs_priority_due ON sync_repairs(priority,next_attempt,deadline);

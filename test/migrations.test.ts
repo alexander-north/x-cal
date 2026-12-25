@@ -56,6 +56,7 @@ it('upgrades the legacy database without losing credentials, copies, or outstand
     db.exec(read('migrations/0008_reliability.sql'));
     db.exec(read('migrations/0009_sync_rules.sql'));
     db.exec(read('migrations/0010_private_events.sql'));
+    db.exec(read('migrations/0011_blocking_events_index.sql'));
     expect(
       db.prepare('SELECT DISTINCT private_scan FROM accounts').all()
     ).toEqual([{ private_scan: '{}' }]);
@@ -117,6 +118,12 @@ it('upgrades the legacy database without losing credentials, copies, or outstand
           .map((x: any) => [x.name, x.type, x.dflt_value])
       );
     }
+    const indexes = (database: DatabaseSync) =>
+      database
+        .prepare("SELECT name,sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL ORDER BY name")
+        .all()
+        .map((x: any) => [x.name, x.sql.replace(/\s+/g, '')]);
+    expect(indexes(db)).toEqual(indexes(fresh));
     fresh.close();
   } finally {
     db.close();
