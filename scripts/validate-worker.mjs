@@ -244,6 +244,7 @@ try {
   await migration('0007_login_identities.sql');
   await migration('0008_reliability.sql');
   await migration('0009_sync_rules.sql');
+  await migration('0010_private_events.sql');
   assert.equal(
     await db
       .prepare('SELECT COUNT(*) AS n FROM accounts WHERE sync_token IS NULL')

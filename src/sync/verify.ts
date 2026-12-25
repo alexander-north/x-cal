@@ -3,19 +3,27 @@ import { listEventsPage } from '../google/calendar';
 import {
   blocksTime,
   inWindow,
+  isPrivate,
   owns,
   validateTimeRange,
   WINDOW_MS,
 } from './model';
 import { BudgetExhaustedError, RunContext, SyncLockHeldError } from './runtime';
 
-type Original = { key: string; source: string; time: string; title: string };
+type Original = {
+  key: string;
+  source: string;
+  time: string;
+  title: string;
+  private: boolean;
+};
 type Block = {
   key: string;
   target: string;
   time: string;
   title: string;
   valid: boolean;
+  busy: boolean;
 };
 interface Scan {
   scope: string;
@@ -61,6 +69,7 @@ const ordered = (accounts: AccountRow[]) =>
   [...accounts].sort((a, b) => a.id.localeCompare(b.id));
 const scope = (accounts: AccountRow[], ctx: RunContext) =>
   JSON.stringify([
+    2, // Checkpoint format. An unfinished check from another release restarts.
     ctx.rulesVersion,
     accounts.map((a) => [a.id, a.mode, a.privacy_mode]),
   ]);
@@ -171,8 +180,10 @@ function compare(scan: Scan, accounts: AccountRow[], ctx: RunContext): Report {
         !!found.get(block.key) ||
           (block.valid &&
             block.time === original.time &&
-            (ctx.rules.mode(original.source, target) === 'busy' ||
-              block.title === original.title))
+            (original.private ||
+            ctx.rules.mode(original.source, target) === 'busy'
+              ? block.busy
+              : !block.busy && block.title === original.title))
       );
     }
     for (const event of originals.values()) {
@@ -235,20 +246,24 @@ async function inspect(
           source: account.id,
           time: time(event),
           title: await digest('X-Cal: ' + (event.summary ?? '(No title)')),
+          private: isPrivate(event),
         });
       continue;
     }
     const p = event.extendedProperties?.private ?? {};
     const source = accounts.find((a) => a.id === p.xcal_source_account);
+    // The original decides which form is correct once every calendar is read.
+    const busy =
+      event.summary === 'Busy' &&
+      !event.description &&
+      p.xcal_source_account_email === undefined;
     const details =
-      source && ctx.rules.mode(source.id, account) === 'busy'
-        ? event.summary === 'Busy' &&
-          !event.description &&
-          p.xcal_source_account_email === undefined
-        : p.xcal_source_account_email === source?.email &&
+      busy ||
+      (p.xcal_source_account_email === source?.email &&
           event.description ===
-            `Managed by x-cal\nSource account: ${source?.email}\nSource event ID: ${p.xcal_source_event}\nTracked event ID: ${p.xcal_tracked_event}`;
+            `Managed by x-cal\nSource account: ${source?.email}\nSource event ID: ${p.xcal_source_event}\nTracked event ID: ${p.xcal_tracked_event}`);
     scan.blocks.push({
+      busy,
       key: JSON.stringify([p.xcal_source_account, p.xcal_source_event]),
       target: account.id,
       title: await digest(event.summary ?? ''),

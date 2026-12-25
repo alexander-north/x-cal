@@ -55,6 +55,10 @@ it('upgrades the legacy database without losing credentials, copies, or outstand
     db.exec("UPDATE accounts SET privacy_mode=1 WHERE id='b'");
     db.exec(read('migrations/0008_reliability.sql'));
     db.exec(read('migrations/0009_sync_rules.sql'));
+    db.exec(read('migrations/0010_private_events.sql'));
+    expect(
+      db.prepare('SELECT DISTINCT private_scan FROM accounts').all()
+    ).toEqual([{ private_scan: '{}' }]);
     expect(db.prepare('SELECT * FROM sync_rules').all()).toEqual([]);
     expect(db.prepare('SELECT id,privacy_cursor FROM accounts ORDER BY id').all()).toEqual([
       {id:'a',privacy_cursor:null}, {id:'b',privacy_cursor:'{}'},

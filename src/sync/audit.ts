@@ -47,6 +47,30 @@ export async function auditPage(
         .all<CopyRow>()
     ).results;
   const mapped = new Map(copies.map((c) => [c.google_event_id, c]));
+  const appliedTo = (c: CopyRow) =>
+    c.applied_json ? JSON.parse(c.applied_json) : null;
+  // A Busy copy on a Details route is correct when its original is private.
+  const busy = copies.filter((c) => {
+    const applied = appliedTo(c);
+    const sourceId = applied?.extendedProperties?.private?.xcal_source_account;
+    return (
+      sourceId &&
+      !applied.description &&
+      ctx.rules.mode(sourceId, target) === 'details'
+    );
+  });
+  const privateIds = new Set(
+    busy.length
+      ? (
+          await ctx.env.DB.prepare(
+            `SELECT e.id FROM json_each(?) j CROSS JOIN events e ON e.id=j.value
+      WHERE json_extract(e.source_json,'$.visibility')='private'`
+          )
+            .bind(JSON.stringify(busy.map((c) => c.event_id)))
+            .all<{ id: string }>()
+        ).results.map((e) => e.id)
+      : []
+  );
   const seen = new Map(state.seen),
     changed: string[] = [],
     displacedHistory: string[] = [],
@@ -54,7 +78,7 @@ export async function auditPage(
   for (const remote of items) {
     const c = mapped.get(remote.id);
     if (c) {
-      const applied = c.applied_json ? JSON.parse(c.applied_json) : null;
+      const applied = appliedTo(c);
       const sourceId =
         applied?.extendedProperties?.private?.xcal_source_account;
       if (
@@ -66,8 +90,8 @@ export async function auditPage(
       if (
         (sourceId &&
           (ctx.rules.mode(sourceId, target) === 'off' ||
-            (ctx.rules.mode(sourceId, target) === 'busy') !==
-              !applied.description)) ||
+            (ctx.rules.mode(sourceId, target) === 'busy' ||
+              privateIds.has(c.event_id)) !== !applied.description)) ||
         c.needs_repair ||
         !applied ||
         !owns(

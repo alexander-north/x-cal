@@ -130,7 +130,9 @@ async function restrictedDashboard(
   const account = await db
     .prepare(
       `
-    SELECT email, last_success, (last_error IS NOT NULL OR target_error IS NOT NULL) AS failed
+    SELECT email, last_success, (last_error IS NOT NULL OR target_error IS NOT NULL OR EXISTS (
+      SELECT 1 FROM sync_repairs WHERE target_account_id = accounts.id AND last_error IS NOT NULL
+    )) AS failed
     FROM accounts WHERE id = ? AND mode = 'active'
   `
     )

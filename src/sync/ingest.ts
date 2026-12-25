@@ -11,6 +11,7 @@ import {
 } from '../google/calendar';
 import {
   compactEvent,
+  eventInterval,
   FULL_SCAN_INTERVAL_MS,
   inWindow,
   normalizeEvent,
@@ -131,20 +132,37 @@ export async function ingest(
         'Calendar omitted the final sync token; scan not committed'
       );
     if (page.timeZone && page.timeZone !== account.time_zone) {
-      // A zone change invalidates derived all-day instants. Rebuild in bounded
-      // batches before any new absence inference, preserving the current cursor.
+      // A zone change moves this calendar's all-day boundaries. Recompute them
+      // before a new scan can infer absence. Timed instants, long-past dates and
+      // other calendars are unaffected, so their sync continues.
       if (account.last_full_sync) {
+        const zone = page.timeZone;
+        const dated = (
+          await db
+            .prepare(
+              `SELECT * FROM events INDEXED BY idx_events_source_window
+          WHERE source_account_id=? AND end_ms>? AND is_all_day=1`
+            )
+            .bind(account.id, Date.now() - 2 * 86400000)
+            .all<EventRow>()
+        ).results.map((e) => ({
+          id: e.id,
+          ...eventInterval(sourceEvent(e), zone, e),
+        }));
         await ctx.write([
+          db
+            .prepare(
+              `UPDATE events SET start_ms=json_extract(j.value,'$.start_ms'),end_ms=json_extract(j.value,'$.end_ms')
+          FROM json_each(?) j WHERE events.id=json_extract(j.value,'$.id')`
+            )
+            .bind(JSON.stringify(dated)),
           db
             .prepare(
               'UPDATE accounts SET time_zone=?,sync_token=NULL,scan_state=NULL,last_full_sync=NULL WHERE id=?'
             )
-            .bind(page.timeZone, account.id),
-          db.prepare(
-            'UPDATE sync_control SET backfill_done=0,backfill_cursor=NULL WHERE id=1'
-          ),
+            .bind(zone, account.id),
         ]);
-        account.time_zone = page.timeZone;
+        account.time_zone = zone;
         account.sync_token = null;
         account.scan_state = null;
         account.last_full_sync = null;

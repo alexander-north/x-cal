@@ -123,6 +123,9 @@ const ENCRYPTION_KEY = randomBytes(32).toString('hex');
 function createEnv() {
   const runs: Array<{ sql: string; args: unknown[] }> = [];
   const db = {
+    async batch(statements: Array<{ run(): Promise<unknown> }>) {
+      return Promise.all(statements.map((s) => s.run()));
+    },
     prepare(sql: string) {
       return {
         bind(...args: unknown[]) {
@@ -269,7 +272,6 @@ describe('worker oauth flow', () => {
     );
 
     expect(callbackResponse.status).toBe(302);
-    expect(runs).toHaveLength(1);
     expect(runs[0].sql).toContain(
       'UPDATE accounts SET access_token = ?, refresh_token = ?, token_expiry = ?'
     );

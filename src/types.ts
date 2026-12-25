@@ -24,6 +24,7 @@ export interface AccountRow {
   privacy_mode?: number;
   custom_rules?: number;
   privacy_cursor?: string | null;
+  private_scan?: string | null;
   access_token: string;
   refresh_token: string;
   token_expiry: number;

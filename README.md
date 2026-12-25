@@ -10,9 +10,11 @@ For example, block time on your work calendar for personal appointments without 
 | **Details** | A private block with the original title, source email and tracking IDs |
 | **Off** | No new blocks. Current managed blocks are removed. Past blocks are kept unless you explicitly select historical cleanup. |
 
-**Start with Busy on every calendar.** Adding a second calendar can start sharing in both directions immediately. Each destination has an incoming default. A direct authorization without a privacy choice defaults to Details. Reconnecting preserves the previous setting. You can preview and apply individual directions under **Sync rules**. Changes run in batches, so previously shared details may remain visible until the update finishes.
+**Start with Busy on every calendar.** Adding a second calendar can start sharing in both directions immediately. A newly added calendar sends only Busy until you choose Details for a direction. Each destination also has an incoming default. A direct authorization without a privacy choice defaults to Details. Reconnecting preserves the previous setting and sends waiting updates on the next scheduled run. You can preview and apply individual directions under **Sync rules**. Changes run in batches, so previously shared details may remain visible until the update finishes.
 
-Xcal skips free events, declined invitations and working locations. It tracks its own copies to avoid loops, refreshes a rolling window of at least 90 days, and retries failed writes. Sync is asynchronous. See the [sync specification](SPEC.md) for scheduling, repair and retention behavior.
+Events marked private in Google are always copied as Busy, whatever the rule. Marking an event private later also hides its title on existing copies, including past ones.
+
+Xcal skips free events, declined invitations, working locations and events with no duration. It tracks its own copies to avoid loops, refreshes a rolling window of at least 90 days, and retries failed writes. Sync is asynchronous. See the [sync specification](SPEC.md) for scheduling, repair and retention behavior.
 
 ## Self-hosting
 
@@ -110,6 +112,8 @@ The operator controls the database, credentials and logs. Google access and refr
 For bug reports, use synthetic examples. Never attach OAuth files, real event details, account identifiers, live configuration or unsanitized screenshots.
 
 ## Production updates
+
+Apply pending D1 migrations in order, through [0010_private_events.sql](migrations/0010_private_events.sql), before releasing the matching Worker. Migration 0010 requests one check of each calendar for private events that were already copied with titles. The dashboard shows sync in progress until it finishes. The check cannot hide a title whose original event was already deleted, or a past copy in a direction set to Off. Remove those by hand if they matter.
 
 See [private releases](RELEASE.md) for protected public checks, operator approval, encrypted local configuration and Worker rollback.
 
