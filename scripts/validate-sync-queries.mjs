@@ -82,6 +82,54 @@ try {
       args: [new Date(now).toISOString()],
     },
   ];
+  // Events that do not block time (free, declined, all-day reminders) can far
+  // outnumber real meetings. Audits and backfills must not read through them.
+  const windowScans = [
+    {
+      sql: `SELECT e.id,e.end_ms,e.hash FROM events e INDEXED BY idx_events_window
+    WHERE e.end_ms>=? AND (e.end_ms>? OR e.id>?)
+      AND e.end_ms>? AND e.start_ms<? AND e.desired=1 AND e.source_account_id<>?
+      AND e.source_account_id IN (SELECT value FROM json_each(?)) ORDER BY e.end_ms,e.id LIMIT 100`,
+      file: 'audit.ts',
+      args: [now, now, '', now, now + 86400000, 'b', '["a"]'],
+    },
+    {
+      sql: `SELECT e.id,e.end_ms FROM events e INDEXED BY idx_events_window
+    WHERE e.end_ms>=? AND (e.end_ms>? OR e.id>?) AND e.desired=1 AND e.source_account_id<>?
+      AND e.source_account_id IN(SELECT value FROM json_each(?))
+    ORDER BY e.end_ms,e.id LIMIT 50`,
+      file: 'schedule.ts',
+      // Resume after the last meeting, where only non-blocking events remain.
+      args: [now + 7200000, now + 7200000, 'live-9', 'b', '["a"]'],
+    },
+  ];
+  for (const { sql, file } of windowScans) {
+    const source = await readFile(new URL(`../src/sync/${file}`, import.meta.url), 'utf8');
+    assert.ok(source.replace(/\s+/g, ' ').includes(sql.replace(/\s+/g, ' ')), `${file} no longer runs the measured query`);
+  }
+  const scanReads = async () => {
+    const response = await mf.dispatchFetch('https://local.invalid/probe', {
+      method: 'POST',
+      body: JSON.stringify({ now, probes: windowScans }),
+    });
+    assert.equal(response.status, 200, await response.clone().text());
+    return (await response.json()).queries.reduce((n, q) => n + q.rowsRead, 0);
+  };
+  const meetingsOnly = await scanReads();
+  await db
+    .prepare(
+      `WITH RECURSIVE n(v) AS (VALUES(1) UNION ALL SELECT v+1 FROM n WHERE v<6700)
+    INSERT INTO events(id,source_account_id,google_event_id,start_time,end_time,last_updated,hash,start_ms,end_ms,desired)
+    SELECT 'free-'||v,'a','free-'||v,'','','','h',?+v*1000000,?+v*1000000,0 FROM n`
+    )
+    .bind(now + 3600000, now + 7200000)
+    .run();
+  const withFree = await scanReads();
+  assert.ok(
+    withFree <= meetingsOnly + 10,
+    `6,700 non-blocking events changed audit and backfill reads: ${meetingsOnly} -> ${withFree}`
+  );
+  console.log(`PASS 6,700 non-blocking events leave audit and backfill reads at ${withFree} rows`);
   let baseline;
   for (const scale of [1, 10, 100]) {
     await db
@@ -129,7 +177,7 @@ try {
     delayed.queries.reduce((n, q) => n + q.rowsRead, 0) < 10,
     'Delayed work must not be scanned to select due jobs'
   );
-  for (const probe of probes) {
+  for (const probe of [...probes, ...windowScans]) {
     const plan = (
       await db
         .prepare('EXPLAIN QUERY PLAN ' + probe.sql)

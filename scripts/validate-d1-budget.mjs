@@ -13,6 +13,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
 const base = Date.parse('2026-09-23T00:00:00Z');
 const day = 86400000;
+const freeEvents = 6700;
 const days = Number(process.env.XCAL_BUDGET_DAYS ?? 7);
 assert.ok(
   Number.isInteger(days) && days >= 1 && days <= 7,
@@ -158,6 +159,18 @@ try {
   for (let phase = 0; phase < days; phase++) {
     const queries = new Map();
     let health;
+    // A personal calendar can hold thousands of upcoming events that never block
+    // time. They must not use up the allowance that real meetings need. Add them
+    // after the first day, whose one-time setup writes every stored event.
+    if (phase === 1)
+      await db
+        .prepare(
+          `WITH RECURSIVE n(v) AS (VALUES(1) UNION ALL SELECT v+1 FROM n WHERE v<${freeEvents})
+        INSERT INTO events(id,source_account_id,google_event_id,start_time,end_time,last_updated,hash,start_ms,end_ms,desired)
+        SELECT 'free-'||v,'a','free-'||v,'','','','free',?+v*1000000,?+v*1000000,0 FROM n`
+        )
+        .bind(base + 8 * day, base + 8 * day + 3600000)
+        .run();
     for (let minute = 0; minute < 1440; minute++) {
       // Exercise normal writes and target drift during the second day.
       if (phase === 1 && minute === 60)
@@ -235,8 +248,12 @@ try {
     console.log(JSON.stringify(report, null, 2));
     // Leave room for admin use and other account databases, below free limits
     // of 5M reads / 100k writes. Include a status poll every five minutes.
+    // The daily complete listing of a calendar compares each stored event, at
+    // most twice in one UTC day. Nothing else may read the non-blocking events.
+    const comparisons = phase === 0 ? 0 : 2 * freeEvents;
     assert.ok(
-      rowsRead < (phase === 0 ? 1000000 : phase === 1 ? 200000 : 100000),
+      rowsRead <
+        (phase === 0 ? 1000000 : phase === 1 ? 200000 : 100000) + comparisons,
       `Daily reads ${rowsRead} exceed the refactor regression budget`
     );
     assert.ok(
