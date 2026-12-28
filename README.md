@@ -49,7 +49,9 @@ npx wrangler secret put X_AUTH_CLIENT_SECRET
 npx wrangler secret put X_AUTH_SESSION_SECRET
 ```
 
-The application denies dashboard access until an operator enrolls a verified issuer and subject pair. Confirm the subject directly with your issuer. Never infer it from email, Calendar consent or a request copied from the dashboard. After migrations, use a private D1 console or a parameterized operator tool to create the first owner. Replace the example literals safely.
+The application denies dashboard access until an operator enrolls a verified issuer and subject pair. Confirm the subject directly with your issuer. Never infer it from email, Calendar consent or a request copied from the dashboard. XAuth reserves all subjects starting with `reviewer_` for managed demos. Xcal rejects these subjects at sign-in and on existing sessions, even if a local mapping exists.
+
+After migrations, use a private D1 console or a parameterized operator tool to create the first owner. Replace the example literals safely.
 
 ```sql
 INSERT INTO login_identities (issuer, subject, user_id, role, account_id)
