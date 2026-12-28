@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
+import { createAuthClient } from '@x-auth/client';
 import worker from '../src/index';
 import { System } from './helpers/system';
 import { createAccessFixture } from './helpers/access-fixture.mjs';
@@ -89,7 +90,7 @@ function visit(path: string, cookie = '', method = 'GET', headers = {}) {
   }), sys.env);
 }
 
-async function callback(sub: string, wrongState = false, switchUrl?: string) {
+async function beginCallback(sub: string, wrongState = false, switchUrl?: string) {
   subject = sub;
   const start = await visit(switchUrl ?? '/api/xauth/login?returnTo=/admin');
   expect(start.status).toBe(303);
@@ -98,7 +99,15 @@ async function callback(sub: string, wrongState = false, switchUrl?: string) {
   expect(auth.searchParams.get('redirect_uri')).toBe(origin + '/api/xauth/callback');
   nonce = auth.searchParams.get('nonce')!;
   const state = wrongState ? 'wrong' : auth.searchParams.get('state');
-  return visit('/api/xauth/callback?code=fixture&state=' + state, start.headers.getSetCookie()[0].split(';')[0]);
+  return {
+    path: '/api/xauth/callback?code=fixture&state=' + state,
+    cookie: start.headers.getSetCookie()[0].split(';')[0],
+  };
+}
+
+async function callback(sub: string, wrongState = false, switchUrl?: string) {
+  const { path, cookie } = await beginCallback(sub, wrongState, switchUrl);
+  return visit(path, cookie);
 }
 
 async function login(sub: string) {
@@ -295,6 +304,42 @@ it('issues no session for unrelated, denied or unverifiable identities', async (
   for (const response of [unrelated, invalid, denied, unavailable]) {
     expect(response.status).toBeGreaterThanOrEqual(400);
     expect(response.headers.get('Set-Cookie') ?? '').not.toContain('__Host-x-auth-session=');
+  }
+});
+
+it.each(['reviewer_', 'reviewer_demo', 'reviewer_arbitrary.suffix-42'])(
+  'denies reserved XAuth subject %s before consulting a local owner mapping',
+  async sub => {
+    enroll(sub);
+    const response = await callback(sub);
+    expect(response.status).toBe(403);
+    expect(sys.dbCalls).toBe(0);
+    expect(response.headers.getSetCookie().some(c => c.startsWith('__Host-x-auth-session='))).toBe(false);
+  }
+);
+
+it('denies an existing reserved XAuth session before loading restricted permissions', async () => {
+  const sub = 'reviewer_previous';
+  enroll(sub, 'work');
+  // Model a session issued before the app enforced the reserved namespace.
+  const previousClient = createAuthClient({
+    ISSUER: issuer, APP_ORIGIN: origin, CLIENT_ID: clientId,
+    CLIENT_SECRET: sys.env.X_AUTH_CLIENT_SECRET!,
+    SESSION_SECRET: sys.env.X_AUTH_SESSION_SECRET!,
+  }, { basePath: '/api/xauth', sessionMaxAge: 8 * 60 * 60 });
+  const { path, cookie } = await beginCallback(sub);
+  const issued = await previousClient.handle(new Request(origin + path, { headers: { Cookie: cookie } }));
+  expect(issued?.status).toBe(303);
+  const session = issued!.headers.getSetCookie().find(c => c.startsWith('__Host-x-auth-session='))!.split(';')[0];
+  const response = await visit('/admin', session);
+  expect(response.status).toBe(403);
+  expect(sys.dbCalls).toBe(0);
+});
+
+it('preserves subjects outside the exact reserved XAuth prefix', async () => {
+  for (const sub of ['reviewer', 'reviewer-name', 'member_reviewer_demo']) {
+    enroll(sub);
+    expect((await visit('/admin', await login(sub))).status).toBe(200);
   }
 });
 

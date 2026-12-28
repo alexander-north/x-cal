@@ -19,6 +19,8 @@ export type LoginIdentity = {
 // Do not cache it or take a user ID, account ID or role from the browser.
 async function lookup(db: D1Database, session: Session, issuer: string): Promise<LoginIdentity | null> {
   if (session.issuer !== issuer || !session.sub) return null;
+  // Managed demo subjects cannot use website sign-in, even with an old cookie or mapping.
+  if (session.sub.startsWith('reviewer_')) return null;
   // This pinned SDK sets expiresAt = issuance time + fixed sessionMaxAge.
   const issuedAt = session.expiresAt - SESSION_SECONDS;
   if (issuedAt > Math.floor(Date.now() / 1000)) return null;
